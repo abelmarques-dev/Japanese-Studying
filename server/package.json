@@ -1,0 +1,18 @@
+{
+  "name": "japanese-studying-server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "node --watch src/index.js",
+    "start": "node src/index.js"
+  },
+  "dependencies": {
+    "@fastify/multipart": "^10.1.8",
+    "@fastify/static": "^10.1.10",
+    "fastify": "^5.12.8",
+    "jszip": "^3.10.2",
+    "node-html-parser": "^9.0.7",
+    "unpdf": "^2.1.0"
+  }
+}

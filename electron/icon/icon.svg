@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- A flashcard on the app's red: a white card, slightly tilted, with 日 on it (drawn as shapes, so no font is needed). -->
+  <rect x="8" y="8" width="240" height="240" rx="52" fill="#e05a5a"/>
+  <g transform="rotate(-6 128 128)">
+    <rect x="58" y="48" width="152" height="184" rx="20" fill="#16171c" opacity="0.25"/>
+    <rect x="52" y="40" width="152" height="184" rx="20" fill="#ffffff"/>
+    <path fill="#16171c" fill-rule="evenodd" d="M90 70h76v124h-76z M106 86v32h44v-32z M106 134v44h44v-44z"/>
+  </g>
+</svg>

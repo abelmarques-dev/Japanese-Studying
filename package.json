@@ -1,0 +1,19 @@
+{
+  "name": "japanese-studying",
+  "private": true,
+  "main": "electron/main.mjs",
+  "scripts": {
+    "dev": "concurrently -n server,client -c blue,green \"npm run dev --prefix server\" \"npm run dev --prefix client\"",
+    "desktop": "npm run build --prefix client && electron .",
+    "install:all": "npm install && npm install --prefix server && npm install --prefix client",
+    "postinstall": "node node_modules/electron/install.js",
+    "icon": "node tools/icon/run.mjs",
+    "package": "node scripts/package.mjs",
+    "package:linux": "node scripts/package.mjs --linux"
+  },
+  "devDependencies": {
+    "@electron/packager": "^20.3.0",
+    "concurrently": "^10.0.7",
+    "electron": "^45.3.0"
+  }
+}
