@@ -10,8 +10,9 @@ import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { getSetting, setSetting } from './db.js'
 
-export const MODEL = process.env.JPSTUDY_MODEL || 'claude-sonnet-5-5'
+export const MODEL = process.env.JPSTUDY_MODEL || 'claude-opus-5-5'
 const TIMEOUT_MS = 10 * 60 * 1000
 const MCP_SERVER = join(dirname(fileURLToPath(import.meta.url)), 'mcp', 'server.mjs')
 
@@ -78,32 +79,69 @@ function explain(text) {
   return null
 }
 
+// ---------- The plan's usage limits ----------
+// Every Claude Code request reports the subscription's current 5-hour session and weekly usage (a 'rate_limit_event'): kept here
+// so the app can show them.
+const LIMITS_KEY = 'claude.limits'
+function saveLimits(info) {
+  const w = info?.unifiedWindows ?? {}
+  const pick = (x) => (x ? { utilization: x.utilization ?? null, resetsAt: x.resetsAt ?? null, status: x.status ?? null } : null)
+  setSetting(LIMITS_KEY, JSON.stringify({ at: Date.now(), status: info?.status ?? null, session: pick(w.five_hour), week: pick(w.seven_day) }))
+}
+export const claudeLimits = () => {
+  try {
+    return JSON.parse(getSetting(LIMITS_KEY, 'null'))
+  } catch {
+    return null
+  }
+}
+/** Refreshes the usage numbers with the smallest possible request (a one-word reply from the smallest model). */
+export async function refreshLimits() {
+  await runClaude({ system: 'Reply with one word.', prompt: 'ok', model: 'claude-haiku-5-5', effort: 'low', withTools: false })
+  return claudeLimits()
+}
+
 /**
- * One reply. `sessionId` is the conversation's Claude Code session; `resume` says whether it already exists.
- * onEvent receives { type: 'text', text } as the reply is written and { type: 'tool', name, input } when Claude uses a tool.
- * Resolves to { text, sessionId, tools, apiCost, ms }.
+ * One request.
+ * - A conversation reply: `sessionId` is the conversation's Claude Code session, `resume` says whether it already exists; Claude
+ *   gets the app's tools (withTools). onEvent receives { type: 'text', text } as the reply is written and { type: 'tool', name, input }.
+ * - A one-off job (e.g. grading): no sessionId (nothing is kept), withTools false, and a JSON `schema` the answer must follow
+ *   (returned as `data`).
+ * Resolves to { text, data, sessionId, tools, apiCost, ms }.
  */
-export async function runClaude({ system, prompt, sessionId, resume, chatId = null, effort = 'medium', onEvent = () => {}, signal }) {
+export async function runClaude({
+  system,
+  prompt,
+  sessionId = null,
+  resume = false,
+  chatId = null,
+  model = MODEL,
+  effort = 'medium',
+  withTools = true,
+  schema = null,
+  onEvent = () => {},
+  signal,
+}) {
   const exe = findClaudeCode()
   const dir = workDir()
   const promptFile = join(dir, `system-${randomUUID()}.txt`)
   writeFileSync(promptFile, system, 'utf8')
-  const mcpFile = writeMcpConfig(dir, chatId)
+  const mcpFile = withTools ? writeMcpConfig(dir, chatId) : null
   const args = [
     '-p',
     '--output-format', 'stream-json',
     '--verbose',
     '--include-partial-messages',
-    '--model', MODEL,
+    '--model', model,
     '--effort', effort,
     '--system-prompt-file', promptFile,
     '--setting-sources', '',
     '--tools', '',
-    '--mcp-config', mcpFile,
     '--strict-mcp-config',
-    '--allowedTools', 'mcp__study',
     '--disable-slash-commands',
-    ...(resume ? ['--resume', sessionId] : ['--session-id', sessionId]),
+    ...(withTools ? ['--mcp-config', mcpFile, '--allowedTools', 'mcp__study'] : []),
+    ...(schema ? ['--json-schema', JSON.stringify(schema)] : []),
+    ...(sessionId ? (resume ? ['--resume', sessionId] : ['--session-id', sessionId]) : ['--no-session-persistence']),
   ]
   // An API key in the environment would make Claude Code bill it instead of the subscription.
   const env = { ...process.env, CLAUDE_CODE_DISABLE_AUTO_MEMORY: '1' }
@@ -166,7 +204,7 @@ export async function runClaude({ system, prompt, sessionId, resume, chatId = nu
     })
   } finally {
     rmSync(promptFile, { force: true })
-    rmSync(mcpFile, { force: true })
+    if (mcpFile) rmSync(mcpFile, { force: true })
   }
 
   function handle(msg) {
@@ -188,6 +226,8 @@ export async function runClaude({ system, prompt, sessionId, resume, chatId = nu
           onEvent({ type: 'tool', name, input: block.input })
         }
       }
+    } else if (msg.type === 'rate_limit_event') {
+      saveLimits(msg.rate_limit_info)
     } else if (msg.type === 'result') {
       result = msg
     }
@@ -201,9 +241,13 @@ export async function runClaude({ system, prompt, sessionId, resume, chatId = nu
     const said = typeof result.result === 'string' ? result.result : JSON.stringify(result.errors ?? result.subtype)
     throw explain(said) ?? new ClaudeError('request', `Claude Code failed (${result.subtype ?? 'error'}): ${said.slice(0, 400)}`)
   }
+  if (schema && (result.structured_output === undefined || result.structured_output === null)) {
+    throw new ClaudeError('request', `Claude did not give the expected structured answer. It said: ${String(result.result ?? '').slice(0, 400)}`)
+  }
   return {
     // The streamed text is what was shown; the final result is only the last block, so prefer the stream.
     text: text.trim() || (typeof result.result === 'string' ? result.result : ''),
+    data: schema ? result.structured_output : null,
     sessionId: result.session_id ?? sessionId,
     tools,
     apiCost: typeof result.total_cost_usd === 'number' ? result.total_cost_usd : null,

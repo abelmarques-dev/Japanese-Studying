@@ -10,7 +10,7 @@ const ago = (ms: number) => {
   return new Date(ms).toLocaleString()
 }
 
-export function AnkiPage({ onPendingChange }: { onPendingChange: () => void }) {
+export function AnkiPage({ active, onPendingChange }: { active: boolean; onPendingChange: () => void }) {
   const [status, setStatus] = useState<AnkiStatus | null>(null)
   const [decks, setDecks] = useState<Deck[]>([])
   const [proposals, setProposals] = useState<Proposal[]>([])
@@ -25,9 +25,10 @@ export function AnkiPage({ onPendingChange }: { onPendingChange: () => void }) {
     setProposals(await ankiApi.proposals())
     if (s.connected) setDecks(await ankiApi.decks().catch(() => []))
   }
+  // Refreshed each time the page is shown (it stays alive in the background, and proposals arrive from the chat).
   useEffect(() => {
-    load().catch((e) => setError(e.message))
-  }, [])
+    if (active) load().catch((e) => setError(e.message))
+  }, [active])
 
   async function run(label: string, fn: () => Promise<unknown>) {
     setBusy(label)

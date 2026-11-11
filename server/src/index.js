@@ -1,12 +1,16 @@
 import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
 import fastifyMultipart from '@fastify/multipart'
-import { existsSync } from 'node:fs'
+import { createReadStream, existsSync } from 'node:fs'
+import { join } from 'node:path'
 import { MODEL, findClaudeCode, setApiBase } from './claude.js'
 import { createChat, deleteChat, getChat, listChats, listMessages, renameChat, sendMessage, stopReply } from './chat.js'
 import { SUPPORTED, deleteBook, importBook, listBooks, listChapters, readChapter, searchBooks } from './library.js'
 import { callTool, toolList } from './tools/index.js'
 import * as anki from './anki.js'
+import * as tests from './tests.js'
+import * as tts from './tts.js'
+import { claudeLimits, refreshLimits } from './claude.js'
 
 // JPSTUDY_PORT=0 picks any free port; JPSTUDY_CLIENT_DIR serves the built client (the desktop app).
 const PORT = Number(process.env.JPSTUDY_PORT ?? 3101)
@@ -41,10 +45,13 @@ app.post('/api/chats/:id/stop', async (req) => {
 })
 
 // Sends a message and streams the reply back as server-sent events (one JSON object per event).
+// In an exercise's chat, `question` (e.g. "q3") tells Claude which question the learner is on (see tests.askContext).
 app.post('/api/chats/:id/messages', async (req, reply) => {
   const content = String(req.body?.content ?? '').trim()
   if (!content) return reply.code(400).send({ error: 'Empty message.' })
-  if (!getChat(id(req))) return notFound(reply)
+  const chat = getChat(id(req))
+  if (!chat) return notFound(reply)
+  const context = chat.test_id ? tests.askContext(chat.test_id, String(req.body?.question ?? '')) : ''
   reply.hijack()
   const res = reply.raw
   res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' })
@@ -55,12 +62,83 @@ app.post('/api/chats/:id/messages', async (req, reply) => {
   const disconnected = new AbortController()
   res.on('close', () => disconnected.abort())
   try {
-    await sendMessage(id(req), content, emit, disconnected.signal)
+    await sendMessage(id(req), content, emit, disconnected.signal, context)
   } catch (err) {
     emit({ type: 'error', message: { role: 'assistant', content: '', error: err.message } })
   }
   res.end()
 })
+
+// Known problems (missing settings, a test already handed in…) answer 409 with the message; anything else 500.
+const guarded = (fn, known = [tests.TestError, tts.TtsError]) => async (req, reply) => {
+  try {
+    return await fn(req, reply)
+  } catch (err) {
+    return reply.code(known.some((K) => err instanceof K) ? 409 : 500).send({ error: err.message })
+  }
+}
+
+// ---------- Claude plan usage ----------
+app.get('/api/claude/limits', async () => claudeLimits())
+app.post('/api/claude/limits/refresh', guarded(() => refreshLimits()))
+
+// ---------- Settings ----------
+app.get('/api/settings', async () => ({
+  azure: tts.publicSettings(),
+  voices: Object.entries(tts.VOICES).map(([id, v]) => ({ id, label: v.label, engine: v.engine, role: v.role })),
+}))
+app.get('/api/settings/eleven/usage', guarded(() => tts.elevenUsage()))
+app.put('/api/settings/azure', async (req) => {
+  tts.saveSettings(req.body ?? {})
+  return tts.publicSettings()
+})
+
+// ---------- Audio ----------
+// lines: [{ text, voice }] (or text + voice), speed: natural | slow | fast → { url } of the (cached) clip.
+app.post(
+  '/api/tts',
+  guarded(async (req) => {
+    const b = req.body ?? {}
+    const file = await tts.speak(b.lines ?? [{ text: b.text, voice: b.voice }], b.speed)
+    return { url: `/api/audio/${file}` }
+  }),
+)
+app.get('/api/audio/:file', async (req, reply) => {
+  const file = String(req.params.file)
+  const path = join(tts.audioDir, file)
+  if (!/^[0-9a-f]{40}\.(mp3|wav)$/.test(file) || !existsSync(path)) return notFound(reply)
+  // A clip never changes (its name is a hash of what it says), so the window may keep it.
+  return reply
+    .header('cache-control', 'public, max-age=31536000, immutable')
+    .type(file.endsWith('.wav') ? 'audio/wav' : 'audio/mpeg')
+    .send(createReadStream(path))
+})
+
+// ---------- Tests and exercises ----------
+app.get('/api/tests', async (req) => tests.listTests(req.query.kind === 'exercise' ? 'exercise' : 'test'))
+app.get('/api/tests/unseen', async () => tests.unseenCounts())
+app.post('/api/tests/seen', async (req) => {
+  tests.markListSeen(req.body?.kind === 'exercise' ? 'exercise' : 'test')
+  return tests.unseenCounts()
+})
+app.get('/api/tests/:id', async (req, reply) => {
+  const t = tests.getTest(id(req))
+  if (!t) return notFound(reply)
+  tests.markOpened(id(req))
+  return t
+})
+app.delete('/api/tests/:id', async (req) => {
+  tests.deleteTest(id(req))
+  return { ok: true }
+})
+app.put('/api/tests/:id/answers', guarded(async (req) => ({ answers: tests.saveAnswers(id(req), req.body?.answers ?? {}) })))
+app.post('/api/tests/:id/submit', guarded(async (req) => tests.submitTest(id(req))))
+app.post('/api/tests/:id/check', guarded((req) => tests.checkQuestion(id(req), String(req.body?.question), req.body?.answer)))
+app.post(
+  '/api/tests/:id/audio',
+  guarded(async (req) => ({ url: `/api/audio/${await tests.testAudio(id(req), String(req.body?.part), req.body?.speed)}` })),
+)
+app.get('/api/tests/:id/chat', guarded(async (req) => ({ chatId: tests.askChatId(id(req)) })))
 
 // ---------- Library ----------
 app.get('/api/books', async () => listBooks())

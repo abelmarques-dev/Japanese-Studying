@@ -137,6 +137,9 @@ main {
   min-width: 0;
   display: flex;
 }
+main.hidden {
+  display: none;
+}
 .bar {
   display: flex;
   align-items: center;

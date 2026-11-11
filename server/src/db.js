@@ -89,7 +89,34 @@ db.exec(`
     created_at  INTEGER NOT NULL DEFAULT (unixepoch()),
     decided_at  INTEGER
   );
+
+  -- Tests and exercises Claude made (see tests.js). content: what the learner sees; answer_key: only Claude and the grader see it
+  -- (sent to the learner only after grading). kind: test | exercise.
+  -- status: new | in_progress | grading | graded | grading_failed (exercises stay in_progress; each question is checked on its own)
+  CREATE TABLE IF NOT EXISTS tests (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    kind         TEXT NOT NULL DEFAULT 'test',
+    title        TEXT NOT NULL,
+    description  TEXT NOT NULL DEFAULT '',
+    chat_id      INTEGER REFERENCES chats(id) ON DELETE SET NULL,
+    content      TEXT NOT NULL,
+    answer_key   TEXT NOT NULL,
+    answers      TEXT NOT NULL DEFAULT '{}',
+    result       TEXT,
+    status       TEXT NOT NULL DEFAULT 'new',
+    error        TEXT,
+    seen         INTEGER NOT NULL DEFAULT 0,
+    result_seen  INTEGER NOT NULL DEFAULT 1,
+    created_at   INTEGER NOT NULL DEFAULT (unixepoch()),
+    submitted_at INTEGER,
+    graded_at    INTEGER
+  );
 `)
+
+// Columns added after the first version.
+const hasColumn = (table, column) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)
+// A chat that belongs to an exercise (its "Ask Claude" panel): kept out of the Tutor's chat list.
+if (!hasColumn('chats', 'test_id')) db.exec('ALTER TABLE chats ADD COLUMN test_id INTEGER REFERENCES tests(id) ON DELETE CASCADE')
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)

@@ -3,6 +3,8 @@
 
 import { listBooks, listChapters, readChapter, searchBooks } from '../library.js'
 import * as anki from '../anki.js'
+import { createTest, QUESTION_TYPES, SECTION_TYPES } from '../tests.js'
+import { VOICES } from '../tts.js'
 
 const json = (value) => JSON.stringify(value, null, 1)
 
@@ -142,6 +144,81 @@ tools.push(
     },
   },
 )
+
+// ---------- Tests and exercises ----------
+
+const audioSchema = {
+  type: 'array',
+  description:
+    'Spoken audio made from text with natural native-speed voices: a list of lines, played as one clip. A single word or sentence is one ' +
+    'line; a dialogue is one line per turn, each character with their own fixed voice (up to 3 characters).',
+  items: {
+    type: 'object',
+    properties: {
+      voice: { type: 'string', enum: Object.keys(VOICES), description: 'Who speaks this line. Required on every line of a dialogue; same character → same voice.' },
+      speaker: { type: 'string', description: 'The character\'s name as shown in the script after grading (e.g. "メアリー", "店員"). Optional for a single speaker.' },
+      text: { type: 'string', description: 'Japanese text to speak (kanji is fine; no furigana markup).' },
+    },
+    required: ['voice', 'text'],
+  },
+}
+
+tools.push({
+  name: 'create_test',
+  description:
+    'Creates a test (handed in as a whole and graded afterwards) or an exercise (checked question by question, with an "Ask Claude" button) in the app\'s ' +
+    'Tests / Practice tabs. The learner takes it on their own; you are not watching. Write the full answer key with every question: it is ' +
+    'hidden from the learner and used for grading. Multiple choice and short answers matching the key (or an accepted variant) are checked ' +
+    'automatically; the rest is graded by Claude using your key and rubric.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      kind: { type: 'string', enum: ['test', 'exercise'] },
+      title: { type: 'string' },
+      description: { type: 'string', description: 'One or two lines: what it covers (e.g. "Genki I Lessons 5–6: adjectives, likes and dislikes").' },
+      sections: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            title: { type: 'string' },
+            type: { type: 'string', enum: SECTION_TYPES },
+            instructions: { type: 'string', description: 'Shown above the questions (markdown; {漢字|かな} for furigana).' },
+            passage: { type: 'string', description: 'Reading text for the section (markdown; furigana markup allowed).' },
+            audio: { ...audioSchema, description: 'Listening sections: the audio the questions are about. The script stays hidden until graded.' },
+            questions: {
+              type: 'array',
+              items: {
+                type: 'object',
+                properties: {
+                  type: { type: 'string', enum: QUESTION_TYPES },
+                  prompt: { type: 'string', description: 'The question (markdown; furigana markup allowed).' },
+                  choices: { type: 'array', items: { type: 'string' }, description: 'multiple_choice only.' },
+                  points: { type: 'number', description: 'Default 1. Give writing tasks more.' },
+                  audio: { ...audioSchema, description: 'Audio for this question only (e.g. "listen and write what you hear").' },
+                  answer: {
+                    description: 'KEY (hidden): multiple_choice → 0-based index of the correct choice; short_answer → the expected answer; long_answer → a model answer.',
+                  },
+                  acceptable: { type: 'array', items: { type: 'string' }, description: 'KEY (hidden): other answers that are also fully correct (other readings, kana/kanji spellings, word orders).' },
+                  explanation: { type: 'string', description: 'KEY (hidden, shown after grading): why the answer is right; grammar point; common mistakes.' },
+                  rubric: { type: 'string', description: 'KEY (hidden): for long answers, what earns the points (e.g. "uses ～たい correctly; 3+ sentences; past tense").' },
+                },
+                required: ['type', 'prompt', 'answer'],
+              },
+            },
+          },
+          required: ['type', 'questions'],
+        },
+      },
+    },
+    required: ['kind', 'title', 'sections'],
+  },
+  run: (args, { chatId }) => {
+    const r = createTest(args, chatId)
+    if (r.problems) return `Nothing was created; please fix:\n${r.problems.join('\n')}`
+    return `Created ${args.kind} #${r.id} "${args.title}" with ${r.questions} questions. It is in the ${args.kind === 'test' ? 'Tests (試験)' : 'Practice (練習)'} tab now. Tell the learner briefly; don't repeat the questions or answers in the chat.`
+  },
+})
 
 export const toolList = () => tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }))
 

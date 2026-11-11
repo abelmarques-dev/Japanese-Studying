@@ -13,7 +13,7 @@ const tutorPrompt = () => readFileSync(join(promptsDir, 'tutor.md'), 'utf8')
 
 const toMessage = (m) => ({ id: m.id, role: m.role, content: m.content, tools: m.tools ? JSON.parse(m.tools) : [], error: m.error, createdAt: m.created_at })
 
-export const listChats = () => db.prepare('SELECT id, title, updated_at AS updatedAt FROM chats ORDER BY updated_at DESC, id DESC').all()
+export const listChats = () => db.prepare('SELECT id, title, updated_at AS updatedAt FROM chats WHERE test_id IS NULL ORDER BY updated_at DESC, id DESC').all()
 
 export function createChat() {
   const { lastInsertRowid } = db.prepare('INSERT INTO chats DEFAULT VALUES').run()
@@ -46,7 +46,8 @@ const running = new Map() // chatId → AbortController
  * Adds the learner's message and streams the tutor's reply. `emit` receives { type: 'user', message }, { type: 'text', text },
  * { type: 'tool', name, input }, and finally { type: 'done', message } or { type: 'error', message }.
  */
-export async function sendMessage(chatId, content, emit, signal) {
+// context: text Claude gets before the message (e.g. which exercise question the learner is on); it is not stored or shown.
+export async function sendMessage(chatId, content, emit, signal, context = '') {
   const chat = getChat(chatId)
   if (!chat) throw new Error('No such chat.')
   if (running.has(chatId)) throw new Error('The tutor is still answering in this chat.')
@@ -62,6 +63,7 @@ export async function sendMessage(chatId, content, emit, signal) {
     renameChat(chatId, title.length < content.trim().length ? `${title}…` : title)
   }
 
+  const withContext = context ? `${context}\n\n[The learner's message:]\n${content}` : content
   let streamed = ''
   const tools = []
   const onEvent = (ev) => {
@@ -76,15 +78,15 @@ export async function sendMessage(chatId, content, emit, signal) {
     let result
     if (chat.session_id) {
       try {
-        result = await attempt(chat.session_id, true, content)
+        result = await attempt(chat.session_id, true, withContext)
       } catch (err) {
         if (err.kind !== 'no_session') throw err
         // Claude Code's copy of the conversation is gone: start a new session from our own copy.
         streamed = ''
-        result = await attempt(randomUUID(), false, transcript(earlier) + content)
+        result = await attempt(randomUUID(), false, transcript(earlier) + withContext)
       }
     } else {
-      result = await attempt(randomUUID(), false, transcript(earlier) + content)
+      result = await attempt(randomUUID(), false, transcript(earlier) + withContext)
     }
     db.prepare('UPDATE chats SET session_id = ? WHERE id = ?').run(result.sessionId, chatId)
     const message = addMessage(chatId, 'assistant', result.text, { tools: result.tools })

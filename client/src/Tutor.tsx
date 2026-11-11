@@ -12,6 +12,7 @@ const TOOL_LABELS: Record<string, (input: Record<string, unknown>) => string> = 
   anki_find_notes: (i) => 'Searched Anki: ' + String(i.query),
   anki_card_stats: (i) => 'Checked review stats: ' + String(i.query),
   anki_propose_changes: () => 'Proposed Anki changes (see below)',
+  create_test: (i) => `Made ${i.kind === 'exercise' ? 'an exercise (Practice tab)' : 'a test (Tests tab)'}: ${String(i.title ?? '')}`,
   read_chapter: (i) => `Read book ${i.book_id}, chapter ${i.chapter}`,
 }
 const toolLabel = (t: ToolCall) => TOOL_LABELS[t.name]?.(t.input) ?? `Used ${t.name}`
@@ -23,11 +24,37 @@ const STARTERS = [
   'Which of my Anki cards am I struggling with most?',
 ]
 
-export function Tutor({ onPendingChange }: { onPendingChange: () => void }) {
+// Remembered across restarts (in this window's storage): the open chat, and each chat's unsent draft.
+const store = {
+  get: (key: string) => {
+    try {
+      return localStorage.getItem(key)
+    } catch {
+      return null
+    }
+  },
+  set: (key: string, value: string | null) => {
+    try {
+      if (value) localStorage.setItem(key, value)
+      else localStorage.removeItem(key)
+    } catch {
+      // storage unavailable: just not remembered
+    }
+  },
+}
+const draftKey = (chatId: number | null) => `tutor.draft.${chatId ?? 'new'}`
+const OPEN_CHAT = 'tutor.openChat'
+
+export function Tutor({ active, onPendingChange }: { active: boolean; onPendingChange: () => void }) {
   const [chats, setChats] = useState<Chat[]>([])
-  const [current, setCurrent] = useState<number | null>(null)
+  const [current, setCurrent] = useState<number | null>(() => Number(store.get(OPEN_CHAT)) || null)
   const [messages, setMessages] = useState<Message[]>([])
-  const [draft, setDraft] = useState('')
+  const [draft, setDraftState] = useState(() => store.get(draftKey(Number(store.get(OPEN_CHAT)) || null)) ?? '')
+  // Typing saves the draft for the open chat as it goes.
+  const setDraft = (text: string) => {
+    setDraftState(text)
+    store.set(draftKey(current), text)
+  }
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [proposals, setProposals] = useState<Proposal[]>([])
@@ -37,13 +64,24 @@ export function Tutor({ onPendingChange }: { onPendingChange: () => void }) {
   // The chat a reply is streaming into: its messages live in state, so switching to it must not reload them over the stream.
   const streaming = useRef<number | null>(null)
 
-  const loadChats = () => api.chats().then(setChats).catch((e) => setError(e.message))
+  const loadChats = () =>
+    api
+      .chats()
+      .then((list) => {
+        setChats(list)
+        // The remembered chat was deleted: show the start screen instead.
+        setCurrent((c) => (c != null && !list.some((x) => x.id === c) ? null : c))
+      })
+      .catch((e) => setError(e.message))
   // Anki proposals made in this chat, shown under the reply that made them.
   const loadProposals = (chatId: number | null) => {
     if (chatId == null) return setProposals([])
     ankiApi.proposals(chatId).then((ps) => setProposals(ps.reverse())).catch(() => {})
   }
-  useEffect(() => loadProposals(current), [current])
+  // Also on coming back to this page: a proposal may have been approved on the Anki page meanwhile.
+  useEffect(() => {
+    if (active) loadProposals(current)
+  }, [current, active])
 
   useEffect(() => {
     loadChats()
@@ -55,14 +93,24 @@ export function Tutor({ onPendingChange }: { onPendingChange: () => void }) {
       // storage unavailable: the setting just isn't remembered
     }
   }, [furigana])
+  // Switching chats: remember which one is open, and bring back its unsent draft.
+  const shownChat = useRef(current)
+  useEffect(() => {
+    store.set(OPEN_CHAT, current != null ? String(current) : null)
+    if (shownChat.current !== current) {
+      shownChat.current = current
+      setDraftState(store.get(draftKey(current)) ?? '')
+    }
+  }, [current])
   useEffect(() => {
     if (current == null) return setMessages([])
     if (streaming.current === current) return
     api.messages(current).then(setMessages).catch((e) => setError(e.message))
   }, [current])
+  // Scroll to the newest message, also when coming back to this page (it keeps running while another page is shown).
   useEffect(() => {
-    bottom.current?.scrollIntoView({ block: 'end' })
-  }, [messages])
+    if (active) bottom.current?.scrollIntoView({ block: 'end' })
+  }, [messages, active])
 
   async function newChat() {
     const chat = await api.createChat()
@@ -74,6 +122,7 @@ export function Tutor({ onPendingChange }: { onPendingChange: () => void }) {
   async function removeChat(id: number) {
     if (!confirm('Delete this chat?')) return
     await api.deleteChat(id)
+    store.set(draftKey(id), null)
     if (current === id) setCurrent(null)
     loadChats()
   }
@@ -90,7 +139,7 @@ export function Tutor({ onPendingChange }: { onPendingChange: () => void }) {
     if (!content || busy) return
     setError(null)
     setBusy(true)
-    setDraft('')
+    if (text === draft) setDraft('') // sending the draft (not a starter suggestion): clear it, and its saved copy
     let chatId = current
     streaming.current = chatId
     try {
@@ -104,7 +153,10 @@ export function Tutor({ onPendingChange }: { onPendingChange: () => void }) {
       // Shows the reply as it streams; replaced by the stored message at the end.
       const update = (fn: (m: Message) => Message) => setMessages((ms) => [...ms.slice(0, -1), fn(ms[ms.length - 1])])
       await sendMessage(chatId, content, (ev) => {
-        if (ev.type === 'user') setMessages((ms) => [...ms, ev.message, pending])
+        if (ev.type === 'user') {
+          setMessages((ms) => [...ms, ev.message, pending])
+          loadChats() // a new chat gets its title from this first message
+        }
         else if (ev.type === 'text') update((m) => ({ ...m, content: m.content + ev.text }))
         else if (ev.type === 'tool') update((m) => ({ ...m, tools: [...m.tools, { name: ev.name, input: ev.input }] }))
         else if (ev.type === 'done' || ev.type === 'error') update(() => ev.message)
