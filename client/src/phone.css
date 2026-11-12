@@ -1,0 +1,316 @@
+/* The phone: sign-in and offline screens, the connection strip, and the one-column layout for narrow screens. */
+
+.phone-login {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 24px;
+  text-align: center;
+}
+.phone-login .logo-big {
+  font-size: 42px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.phone-login h1 {
+  margin: 0 0 10px;
+  font-size: 20px;
+}
+.phone-login form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: min(320px, 100%);
+}
+.phone-login label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+.phone-login input {
+  font-size: 16px;
+}
+.connection-bar {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 6px 10px;
+  background: #7a2a2a;
+  color: white;
+  font-size: 14px;
+}
+
+/* Phone access card (Settings) */
+.phone-access .steps {
+  padding-left: 20px;
+  margin: 10px 0;
+}
+.phone-access .steps > li {
+  margin-bottom: 14px;
+}
+.phone-access .steps > li.done::marker {
+  color: var(--good);
+}
+.phone-access .row input {
+  flex: 1;
+  min-width: 160px;
+}
+.phone-access .address {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.phone-access code {
+  background: var(--panel-2);
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-size: 13px;
+  word-break: break-all;
+}
+.phone-access .check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
+.phone-access .note {
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  font-size: 14px;
+  word-break: break-word;
+}
+.phone-access .note a {
+  color: var(--accent);
+}
+.devices {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0 0;
+}
+.devices li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  flex-wrap: wrap;
+}
+.devices li .muted {
+  flex: 1;
+}
+
+/* The ☰ button exists for phones only. */
+.lists-toggle {
+  display: none;
+}
+
+@media (max-width: 700px) {
+  :root {
+    font-size: 15px;
+  }
+  input,
+  textarea,
+  select {
+    font-size: 16px; /* smaller text makes phones zoom in on focus */
+  }
+  html.remote body {
+    padding-top: env(safe-area-inset-top);
+  }
+
+  /* The rail becomes a tab bar along the bottom. */
+  .app {
+    flex-direction: column-reverse;
+  }
+  .rail {
+    flex-direction: row;
+    width: 100%;
+    height: 58px;
+    padding: 4px 6px calc(4px + env(safe-area-inset-bottom));
+    border-right: none;
+    border-top: 1px solid var(--line);
+    overflow-x: auto;
+    gap: 2px;
+    flex: none;
+  }
+  .rail .logo,
+  .rail .status,
+  .rail .usage-meter,
+  .rail .spacer {
+    display: none;
+  }
+  .rail {
+    scrollbar-width: none;
+  }
+  .rail button {
+    width: auto;
+    min-width: 38px;
+    flex: 1 1 0;
+    padding: 4px 2px;
+  }
+  .rail .dot {
+    right: 0;
+  }
+  .rail .jp {
+    font-size: 15px;
+  }
+  .rail .label {
+    font-size: 10px;
+  }
+  .rail-pair {
+    width: auto;
+  }
+  .lists-toggle {
+    display: block;
+    font-size: 20px;
+  }
+  main {
+    min-height: 0;
+  }
+
+  /* Side lists slide in from the left as a drawer (the ☰ button). */
+  .chat-list,
+  .test-list,
+  .shelf,
+  .chapters {
+    position: fixed;
+    top: 0;
+    bottom: 58px;
+    left: 0;
+    z-index: 30;
+    width: 82vw;
+    max-width: 340px;
+    transform: translateX(-105%);
+    transition: transform 0.2s ease;
+    box-shadow: 6px 0 24px #000a;
+    background: var(--panel);
+  }
+  .chapters {
+    left: auto;
+    right: 0;
+    transform: translateX(105%);
+    width: 48vw;
+  }
+  .library .shelf {
+    width: 52vw;
+  }
+  .lists-open .chat-list,
+  .lists-open .test-list,
+  .lists-open .shelf,
+  .lists-open .chapters {
+    transform: none;
+  }
+
+  /* Pages in one column. */
+  .messages,
+  .composer {
+    padding-left: 12px;
+    padding-right: 12px;
+  }
+  .composer textarea {
+    min-height: 44px;
+  }
+  .composer button {
+    min-width: 64px;
+  }
+  .user-text {
+    max-width: 92%;
+  }
+  .bar {
+    padding: 8px 12px;
+    min-height: 46px;
+  }
+  .test-view,
+  .reader,
+  .settings-body,
+  .progress-body,
+  .anki-proposals {
+    padding: 12px 12px 80px;
+  }
+  .test-head {
+    flex-direction: column;
+    gap: 6px;
+  }
+  .choices,
+  .q-actions,
+  .q-result {
+    margin-left: 0;
+  }
+  .answer-input {
+    width: 100%;
+    margin-left: 0;
+  }
+  .anki-body {
+    flex-direction: column;
+    overflow-y: auto;
+  }
+  .anki-decks {
+    width: auto;
+    border-left: none;
+    border-top: 1px solid var(--line);
+  }
+  .anki-proposals {
+    overflow: visible;
+  }
+  .ask-fab {
+    right: 12px;
+    bottom: 12px;
+  }
+  .ask-panel {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 58px;
+    height: 72vh;
+    width: auto;
+    z-index: 40;
+    border-left: none;
+    border-top: 1px solid var(--muted);
+    border-radius: 14px 14px 0 0;
+    box-shadow: 0 -8px 28px #000c;
+  }
+  .help-item {
+    grid-template-columns: 1fr;
+    gap: 2px;
+  }
+  .hbar-row {
+    grid-template-columns: 110px 1fr 40px;
+  }
+  .facts {
+    grid-template-columns: 90px 1fr;
+  }
+  .word-card {
+    left: 4vw !important;
+    width: 92vw;
+  }
+  .shadow-result {
+    position: fixed;
+    left: 4vw;
+    right: 4vw;
+    top: auto;
+    bottom: 70px;
+    width: auto;
+  }
+  .rebuild-banner {
+    display: none;
+  }
+  .tiles {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .tile-value {
+    font-size: 20px;
+  }
+  .mistake-actions .spacer {
+    display: none;
+  }
+}

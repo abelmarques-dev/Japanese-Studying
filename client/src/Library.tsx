@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { api, type Book, type Chapter, type ChapterText, type SearchHit } from './api'
+import { ReaderText, type ChapterWords } from './Reader'
 
 const ACCEPT = '.epub,.pdf,.txt'
 
@@ -15,6 +16,22 @@ export function Library() {
   const [notes, setNotes] = useState<string[]>([])
   const [dragging, setDragging] = useState(false)
   const [highlight, setHighlight] = useState<number | null>(null)
+  // The open chapter as clickable words with readings (loaded after the plain text, which shows meanwhile).
+  const [words, setWords] = useState<ChapterWords | null>(null)
+  const [furigana, setFurigana] = useState(() => {
+    try {
+      return localStorage.getItem('reader.furigana') === 'on'
+    } catch {
+      return false
+    }
+  })
+  useEffect(() => {
+    try {
+      localStorage.setItem('reader.furigana', furigana ? 'on' : 'off')
+    } catch {
+      // not remembered
+    }
+  }, [furigana])
   const fileInput = useRef<HTMLInputElement>(null)
   const reader = useRef<HTMLDivElement>(null)
   // The chapter to open once a newly picked book has loaded (when jumping to a search hit in another book).
@@ -33,7 +50,14 @@ export function Library() {
   }, [book])
   useEffect(() => {
     setText(null)
-    if (book && chapter != null) api.chapter(book.id, chapter).then(setText)
+    setWords(null)
+    if (book && chapter != null) {
+      api.chapter(book.id, chapter).then(setText)
+      fetch(`/api/books/${book.id}/chapters/${chapter}/words`)
+        .then((r) => (r.ok ? r.json() : null))
+        .then(setWords)
+        .catch(() => {})
+    }
   }, [book, chapter])
   // After jumping to a search hit, scroll the passage into view.
   useEffect(() => {
@@ -160,6 +184,15 @@ export function Library() {
         <form className="bar search" onSubmit={search}>
           <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder={book ? `Search in “${book.title}”…` : 'Search all books…'} />
           <button type="submit">Search</button>
+          <label className="toggle" title="Show readings above kanji">
+            <input type="checkbox" checked={furigana} onChange={(e) => setFurigana(e.target.checked)} />
+            <ruby>
+              振<rt>ふ</rt>
+            </ruby>
+            <ruby>
+              仮名<rt>がな</rt>
+            </ruby>
+          </label>
           {hits && (
             <button type="button" onClick={() => setHits(null)}>
               Close
@@ -179,6 +212,8 @@ export function Library() {
                 </li>
               ))}
             </ul>
+          ) : words && book ? (
+            <ReaderText words={words} furigana={furigana} highlight={highlight} bookTitle={book.title} />
           ) : text ? (
             <article lang="ja">
               <h2>{text.title}</h2>

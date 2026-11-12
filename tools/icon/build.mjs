@@ -1,12 +1,15 @@
 // Renders electron/icon/icon.svg into the app's icons: icon.png (512 px: the window icon, and Linux) and icon.ico (16 to 256 px:
 // the Windows exe and taskbar). Each size is drawn from the SVG itself, so small sizes stay sharp. Run with Electron (npm run icon).
 // The .ico holds PNG images, which Windows reads since Vista.
+// Also the phone app's icons in client/public (see manifest.webmanifest): 192 and 512 px, and a "maskable" 512 px one that Android
+// cuts to its own shape (circle, squircle…): the drawing sits inside the middle 80% there, on the icon's violet.
 import { app, BrowserWindow } from 'electron'
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const dir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'electron', 'icon')
+const publicDir = join(dirname(fileURLToPath(import.meta.url)), '..', '..', 'client', 'public')
 const svg = readFileSync(join(dir, 'icon.svg'), 'utf8')
 const ICO_SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
 
@@ -36,7 +39,7 @@ function ico(pngs) {
 app.whenReady().then(async () => {
   const win = new BrowserWindow({ show: false })
   await win.loadURL('data:text/html,<html><body></body></html>')
-  const render = (size) =>
+  const render = (size, maskable = false) =>
     win.webContents.executeJavaScript(`new Promise((resolve, reject) => {
       const img = new Image()
       img.onload = () => {
@@ -44,7 +47,11 @@ app.whenReady().then(async () => {
         c.width = c.height = ${size}
         const g = c.getContext('2d')
         g.imageSmoothingQuality = 'high'
-        g.drawImage(img, 0, 0, ${size}, ${size})
+        if (${maskable}) {
+          g.fillStyle = '#e05a5a'
+          g.fillRect(0, 0, ${size}, ${size})
+          g.drawImage(img, ${size} * 0.05, ${size} * 0.05, ${size} * 0.9, ${size} * 0.9)
+        } else g.drawImage(img, 0, 0, ${size}, ${size})
         resolve(c.toDataURL('image/png').split(',')[1])
       }
       img.onerror = () => reject(new Error('the SVG did not load'))
@@ -56,6 +63,10 @@ app.whenReady().then(async () => {
     for (const size of ICO_SIZES) pngs.push({ size, data: Buffer.from(await render(size), 'base64') })
     writeFileSync(join(dir, 'icon.ico'), ico(pngs))
     console.log(`Wrote icon.png and icon.ico (${ICO_SIZES.join(', ')} px) in ${dir}`)
+    writeFileSync(join(publicDir, 'icon-192.png'), Buffer.from(await render(192), 'base64'))
+    writeFileSync(join(publicDir, 'icon-512.png'), Buffer.from(await render(512), 'base64'))
+    writeFileSync(join(publicDir, 'icon-maskable-512.png'), Buffer.from(await render(512, true), 'base64'))
+    console.log(`Wrote the phone app's icons in ${publicDir}`)
   } catch (err) {
     console.error(err)
     process.exitCode = 1

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { api, sendMessage, testsApi, type Grade, type Kind, type Message, type Question, type Section, type Test, type TestSummary } from './api'
 import { AudioClip } from './AudioClip'
 import { Markdown } from './Markdown'
+import { SpokenAnswer } from './Speaking'
 
 const SECTION_LABEL: Record<string, string> = {
   reading: 'Reading 読解',
@@ -126,6 +127,28 @@ function TestView({ id, onChange, onDeleted }: { id: number; onChange: () => voi
   const isTest = test?.kind === 'test'
   const locked = isTest && !['new', 'in_progress', 'grading_failed'].includes(test?.status ?? '')
 
+  // A started timed test: count down, and when time is up save the last answers and let the server hand it in.
+  const [now, setNow] = useState(Date.now())
+  const deadline = test?.content.timeLimit && test.startedAt ? (test.startedAt + test.content.timeLimit * 60) * 1000 : null
+  useEffect(() => {
+    if (!deadline || locked) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [deadline, locked])
+  const left = deadline ? Math.max(0, Math.round((deadline - now) / 1000)) : null
+  const timeIsUp = left === 0 && !locked
+  useEffect(() => {
+    if (!timeIsUp) return
+    ;(async () => {
+      await flush()
+      await new Promise((r) => setTimeout(r, 6000)) // past the server's grace period
+      const t = await testsApi.get(id)
+      setTest(t)
+      setAnswers(t.answers)
+      onChange()
+    })().catch(() => {})
+  }, [timeIsUp])
+
   // Answers are saved as they're typed (a moment after the last key), so nothing is lost on closing the app.
   function answer(qid: string, value: string | number) {
     setAnswers((a) => ({ ...a, [qid]: value }))
@@ -167,6 +190,8 @@ function TestView({ id, onChange, onDeleted }: { id: number; onChange: () => voi
 
   if (!test) return <div className="test-view">{error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}</div>
 
+  const timed = isTest && !!test.content.timeLimit
+  const waiting = timed && !test.startedAt && !locked // not started yet: the questions stay hidden
   const questions = test.content.sections.flatMap((s) => s.questions)
   const unanswered = questions.filter((q) => answers[q.id] == null || String(answers[q.id]).trim() === '').length
   const numberOf = (qid: string) => questions.findIndex((q) => q.id === qid) + 1
@@ -180,6 +205,7 @@ function TestView({ id, onChange, onDeleted }: { id: number; onChange: () => voi
             {test.description && <p className="muted">{test.description}</p>}
           </div>
           <div className="test-head-side">
+            {test.content.jlpt && <span className="jlpt">JLPT {test.content.jlpt}</span>}
             {isTest && <span className={`status ${test.status}`}>{STATUS_LABEL[test.status]}</span>}
             {!locked && <span className="muted small">{saved === 'saved' ? 'Answers saved' : saved === 'saving' ? 'Saving…' : 'Typing…'}</span>}
             <button
@@ -207,7 +233,27 @@ function TestView({ id, onChange, onDeleted }: { id: number; onChange: () => voi
         {test.status === 'grading' && <div className="grading-box">Claude is correcting your answers… You can leave this page; the result will be waiting here.</div>}
         {test.status === 'grading_failed' && <div className="error banner">⚠ The correction failed: {test.error}. Your answers are kept; hand it in again to retry.</div>}
 
-        {test.content.sections.map((s, si) => (
+        {waiting && (
+          <div className="start-box">
+            <div className="start-time">
+              ⏱ {test.content.timeLimit} minute{test.content.timeLimit === 1 ? '' : 's'}
+            </div>
+            <p>
+              This test is timed{test.content.jlpt ? ` like the JLPT ${test.content.jlpt}` : ''}. The questions appear when you press Start, and the clock keeps
+              running even if you close the app. When time is up, it is handed in with what you've written. Get paper ready first if you like.
+            </p>
+            <button className="primary" disabled={!!busy} onClick={() => run('start', () => testsApi.start(id))}>
+              Start
+            </button>
+          </div>
+        )}
+        {timed && !waiting && !locked && left != null && (
+          <div className={`timer ${left < 60 ? 'urgent' : left < 300 ? 'soon' : ''}`}>
+            ⏱ {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')} left
+          </div>
+        )}
+
+        {!waiting && test.content.sections.map((s, si) => (
           <SectionView
             key={si}
             testId={id}
@@ -227,7 +273,7 @@ function TestView({ id, onChange, onDeleted }: { id: number; onChange: () => voi
         ))}
 
         {error && <div className="error">⚠ {error}</div>}
-        {isTest && !locked && (
+        {isTest && !locked && !waiting && (
           <div className="submit-row">
             <button
               className="primary"
@@ -366,6 +412,11 @@ function QuestionView({
       )}
       {q.type === 'short_answer' && (
         <input className="answer-input" lang="ja" value={String(value ?? '')} disabled={locked} placeholder="Your answer" onChange={(e) => onAnswer(q.id, e.target.value)} />
+      )}
+      {q.type === 'speaking' && (
+        <div className="answer-input spoken-wrap">
+          <SpokenAnswer value={String(value ?? '')} disabled={locked} onAnswer={(text) => onAnswer(q.id, text)} />
+        </div>
       )}
       {q.type === 'long_answer' && (
         <textarea className="answer-input long" lang="ja" value={String(value ?? '')} disabled={locked} rows={5} placeholder="Your answer" onChange={(e) => onAnswer(q.id, e.target.value)} />

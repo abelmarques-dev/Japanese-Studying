@@ -134,19 +134,29 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
     loadChats()
   }
 
-  async function send(text = draft) {
+  // Requests from elsewhere in the app (e.g. "make Anki cards for these mistakes" on the Progress page) start a new chat here.
+  const sendRef = useRef<(text: string, inNewChat?: boolean) => void>(() => {})
+  useEffect(() => {
+    const onAsk = (e: Event) => sendRef.current((e as CustomEvent<{ text: string }>).detail.text, true)
+    window.addEventListener('tutor:ask', onAsk)
+    return () => window.removeEventListener('tutor:ask', onAsk)
+  }, [])
+
+  async function send(text = draft, inNewChat = false) {
     const content = text.trim()
-    if (!content || busy) return
+    if (!content) return
+    if (busy) return setError('The tutor is still answering. Try again when it has finished.')
     setError(null)
     setBusy(true)
-    if (text === draft) setDraft('') // sending the draft (not a starter suggestion): clear it, and its saved copy
-    let chatId = current
+    if (text === draft && !inNewChat) setDraft('') // sending the draft (not a starter suggestion): clear it, and its saved copy
+    let chatId = inNewChat ? null : current
     streaming.current = chatId
     try {
       if (chatId == null) {
         const chat = await api.createChat()
         chatId = chat.id
         streaming.current = chat.id
+        setMessages([]) // a request from elsewhere may arrive while another chat is open
         setCurrent(chat.id)
       }
       const pending: Message = { role: 'assistant', content: '', tools: [], error: null }
@@ -172,6 +182,8 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
       input.current?.focus()
     }
   }
+
+  sendRef.current = send
 
   // Each proposal goes after the first reply that finished after it was made (the reply that made it); if none yet, at the end.
   const homeOf = (p: Proposal) => {

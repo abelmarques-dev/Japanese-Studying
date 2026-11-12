@@ -65,6 +65,44 @@ Claude makes them with the `create_test` tool (`server/src/tests.js`).
 - **Exercises** are checked question by question. They also have an **Ask Claude** panel: a chat tied to the exercise (`chats.test_id`, hidden from the Tutor's list), where each message privately carries the question the learner is on, plus its key, with the instruction not to give the answer away unless asked.
 - **Badges:** tests and exercises not opened yet, or newly corrected.
 
+## The learner: profile, mistakes, progress (`server/src/learner.js`, Progress tab)
+- **Profile:** current Genki lesson plus short notes (goals, covered grammar, recurring mistakes, preferences). It's added to the tutor's system prompt on every reply, together with the 15 newest open mistakes. Claude keeps it up to date with the `update_learner_profile` tool, and the learner can edit it.
+- **Mistakes:** every checked answer is recorded. Wrong or partly wrong answers become open mistakes, labelled with a short topic by the grader (e.g. "七時 reading (しちじ)"), and a later right answer to the same question marks them known. From the Progress tab the learner can send picked mistakes to the tutor ("Make Anki cards" or "Make an exercise", via the `tutor:ask` event that opens a new Tutor chat) or mark them known.
+- **Progress:** accuracy by section type (weakest first) and test scores over time, each with a table view.
+
+## Timed tests and JLPT-style mocks
+`create_test` takes `time_limit_minutes` and `jlpt_level`. A timed test hides its questions until **Start** (`tests.started_at`). The clock keeps running while the app is closed. When time is up, answers can no longer be saved, and the test is handed in with what was saved (by the window at 0:00, or on the next open). The tutor prompt describes the JLPT N5–N1 parts and question styles.
+
+## Reading support (Library, `server/src/reading.js`)
+- **Furigana and clickable words:** the reader splits a chapter into words with readings using kuromoji (offline, bundled), shows furigana over the kanji (toggle 振仮名), and makes every word clickable.
+- **Word card:** shows the reading, dictionary form and meanings from JMdict common words (EDRDG, CC BY-SA 4.0, via jmdict-simplified). The dictionary is downloaded once to `data/dict` the first time a word is looked up. The card also has "Ask the tutor" (with the sentence) and "Make an Anki card" (sent to the tutor as a proposal request).
+
+## Speaking practice (`server/src/speech.js`, `client/src/recorder.ts`, `Speaking.tsx`)
+- **Recording:** the window records the microphone and converts it to 16 kHz mono WAV, up to 55 s. Electron allows the microphone permission for the app's own page only.
+- **Shadowing:** the 🎤 on `{{say}}` clips sends the recording to Azure's speech recognition with pronunciation assessment (ja-JP). It shows overall and per-word scores (rough: Azure's own voice scores 63–97 per word).
+- **Speaking questions** (question type `speaking`, section type `speaking`): the recording is transcribed, the transcript becomes the answer, and the grader judges what was said, not the recognizer's spelling.
+
+## Phone access (Settings › Phone access; `server/src/remote.js`)
+Adapted from the Chatroom app. The phone uses this same server on the computer. There is no sync.
+
+- **Network:** Tailscale `tailscale serve --bg --yes --https=8443 http://127.0.0.1:47621` gives `https://<pc>.<tailnet>.ts.net:8443/` (the Chatroom has 443). The server still listens on 127.0.0.1 only, and nothing in Windows' own settings changes.
+- **Sign-in:** a request is remote if it carries Tailscale or forwarding headers. Remote `/api` requests need the session cookie (`jpstudy_session`: HttpOnly, Secure, SameSite=Lax, 1 year) from `/api/remote/login`, which checks the phone password (scrypt hash in settings). The page and its files are open.
+- **Computer-only:** Claude Code's `/api/tools`, the voice keys, rebuild, Debug actions, opening Anki, the phone settings, and the handover. Requests from the computer never need the password.
+- **Background server** ("Keep running for the phone"):
+  - `electron/background.mjs` runs the server without a window, using the app's own exe with `ELECTRON_RUN_AS_NODE=1`. It logs to `data/background.log`.
+  - A scheduled task (`electron/autostart.ps1`, AtStartup, S4U: runs as the learner without a stored password) starts it at boot via `electron/background.cmd`. Setting it up asks for UAC once, its hidden window logs to `%TEMP%\japanese-studying-autostart.log`, and success is checked with `schtasks /query`.
+  - Closing the window starts the background server again, unless File › Quit completely is used.
+- **One server at a time:** the opening window asks `/api/app/identity`. If a background server answers, it posts `/api/app/handover`, and that server waits until no Claude reply or grading is running, then exits. `JPSTUDY_PORT_WAIT` makes either server keep retrying the port for a minute. `npm run package` refuses while the window is open, stops a background server, and restarts it from the new build.
+- **Installable phone app:** `client/public/manifest.webmanifest`, `sw.js` (network-first page cache, never `/api`, HTTPS only), and icons made by `npm run icon`.
+- **Phone layout:** the rail becomes a bottom bar, side lists become a ☰ drawer, and the Ask panel becomes a bottom sheet (`client/src/phone.css`). A "No connection" strip appears while the computer is unreachable.
+- **In the background, Anki is never opened:** there's no screen for it. The phone is told to open it on the computer.
+
+## Maintenance
+- **Daily backup:** `VACUUM INTO data/backups/db/study-YYYY-MM-DD.db`, the last 14 kept (`server/src/backup.js`).
+- **Help (?)** explains every button. Keep it current (`client/src/Help.tsx`).
+- **Debug** (Help › Debug… in the menu, or the link on the Help page): backups, folders, re-recording missing test audio, and rebuild.
+- **Rebuild banner:** the packaged app compares `build-info.json` with the newest file in `client/src`, `server/src` and `electron` every 30 s. When the code is newer, "Rebuild and restart" runs `scripts/rebuild-and-restart.mjs` in a console window: it waits for the app to close, runs `npm run package`, and reopens the app.
+
 ## Claude plan usage
 Each Claude Code request reports the subscription's 5-hour session and weekly usage (`rate_limit_event`: utilization and reset time). The app keeps the latest numbers in `claude.limits` and shows them as two bars in the side rail, with details in Settings. **Check now** refreshes them with a one-word request to the smallest model.
 

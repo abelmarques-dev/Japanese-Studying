@@ -6,10 +6,12 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { db } from './db.js'
 import { runClaude } from './claude.js'
+import { learnerContext } from './learner.js'
 
 const promptsDir = join(dirname(fileURLToPath(import.meta.url)), 'prompts')
 // Read on every reply, so edits to the prompt apply without a restart.
-const tutorPrompt = () => readFileSync(join(promptsDir, 'tutor.md'), 'utf8')
+// The learner's profile and recent mistakes are added each time, so every reply is pitched at their level.
+const tutorPrompt = () => `${readFileSync(join(promptsDir, 'tutor.md'), 'utf8')}\n\n${learnerContext()}\n`
 
 const toMessage = (m) => ({ id: m.id, role: m.role, content: m.content, tools: m.tools ? JSON.parse(m.tools) : [], error: m.error, createdAt: m.created_at })
 
@@ -41,6 +43,8 @@ function transcript(messages) {
 }
 
 const running = new Map() // chatId → AbortController
+/** How many replies are being written right now (the background server waits for them before handing over). */
+export const activeReplies = () => running.size
 
 /**
  * Adds the learner's message and streams the tutor's reply. `emit` receives { type: 'user', message }, { type: 'text', text },

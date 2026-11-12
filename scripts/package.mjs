@@ -3,7 +3,7 @@
 // With --linux (npm run package:linux): release/Japanese Studying-linux-x64/ and, beside it, a .tar.gz of that folder with the
 // files marked executable (a folder made on Windows carries no such marks), ready to unpack on the Linux computer.
 import { packager } from '@electron/packager'
-import { execSync } from 'node:child_process'
+import { execSync, spawn } from 'node:child_process'
 import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -14,6 +14,34 @@ const stage = join(root, '.stage')
 const linux = process.argv.includes('--linux') || process.platform === 'linux'
 const crossBuild = linux && process.platform === 'win32'
 const run = (cmd, cwd = root) => execSync(cmd, { cwd, stdio: 'inherit' })
+
+// The app may be running: the window must be closed first (its files are in use), and the background server for the phone
+// (electron/background.mjs) is stopped here and started again from the new build at the end. Asking the port is more exact than
+// looking for the program by name: the background server runs under the same program name.
+const PORT = 47621
+async function whoHasPort() {
+  try {
+    const res = await fetch(`http://127.0.0.1:${PORT}/api/app/identity`, { signal: AbortSignal.timeout(2000) })
+    return (await res.json().catch(() => null))?.mode ?? null
+  } catch {
+    return null
+  }
+}
+let restartBackground = false
+if (!crossBuild) {
+  const mode = await whoHasPort()
+  if (mode === 'desktop') {
+    console.error('The app is open: close its window first, then build again.')
+    process.exit(1)
+  }
+  if (mode === 'background') {
+    console.log('Stopping the background server (it lets Claude finish first)…')
+    await fetch(`http://127.0.0.1:${PORT}/api/app/handover`, { method: 'POST' }).catch(() => undefined)
+    while ((await whoHasPort()) === 'background') await new Promise((r) => setTimeout(r, 500))
+    await new Promise((r) => setTimeout(r, 1000)) // its program lets go of its files
+    restartBackground = true
+  }
+}
 
 console.log('Building client…')
 run('npm run build --prefix client')
@@ -56,6 +84,17 @@ const out = await packager({
 })
 rmSync(stage, { recursive: true, force: true })
 console.log(`Done: ${out[0]}`)
+
+if (restartBackground) {
+  const exe = join(out[0], process.platform === 'win32' ? 'Japanese Studying.exe' : 'Japanese Studying')
+  spawn(exe, [join(out[0], 'resources', 'app', 'electron', 'background.mjs')], {
+    env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' },
+    detached: true,
+    stdio: 'ignore',
+    windowsHide: true,
+  }).unref()
+  console.log('The background server for the phone is running again (from the new build).')
+}
 
 if (crossBuild) {
   // Python's tarfile can set the executable marks that Windows' own tar cannot.

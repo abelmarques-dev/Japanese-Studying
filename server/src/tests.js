@@ -9,14 +9,16 @@
 
 import { db } from './db.js'
 import { runClaude } from './claude.js'
+import * as learner from './learner.js'
 import { audioDir, speak, VOICES } from './tts.js'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 
 export class TestError extends Error {}
 
-export const SECTION_TYPES = ['reading', 'grammar', 'vocabulary', 'kanji', 'listening', 'writing', 'conversation', 'translation', 'other']
-export const QUESTION_TYPES = ['multiple_choice', 'short_answer', 'long_answer']
+export const SECTION_TYPES = ['reading', 'grammar', 'vocabulary', 'kanji', 'listening', 'writing', 'speaking', 'conversation', 'translation', 'other']
+// speaking: the learner records an answer; it is transcribed and graded like a long answer.
+export const QUESTION_TYPES = ['multiple_choice', 'short_answer', 'long_answer', 'speaking']
 
 const parse = (s, fallback) => {
   try {
@@ -29,7 +31,7 @@ const parse = (s, fallback) => {
 // ---------- Creating ----------
 
 /** Checks a test Claude wrote and splits it into what the learner sees and the private key. Returns { problems } or the new id. */
-export function createTest({ kind = 'test', title, description = '', sections }, chatId = null) {
+export function createTest({ kind = 'test', title, description = '', sections, time_limit_minutes, jlpt_level }, chatId = null) {
   const problems = []
   if (!['test', 'exercise'].includes(kind)) problems.push('kind must be "test" or "exercise".')
   if (!String(title ?? '').trim()) problems.push('title is missing.')
@@ -37,6 +39,10 @@ export function createTest({ kind = 'test', title, description = '', sections },
   if (problems.length) return { problems }
 
   const content = { sections: [] }
+  // A time limit (tests only): the learner presses Start, and the test is handed in by itself when the time is up.
+  const minutes = Number(time_limit_minutes)
+  if (kind === 'test' && minutes > 0) content.timeLimit = Math.min(Math.round(minutes), 240)
+  if (/^N[1-5]$/.test(String(jlpt_level ?? ''))) content.jlpt = String(jlpt_level)
   const key = {}
   let n = 0
   sections.forEach((s, si) => {
@@ -62,8 +68,8 @@ export function createTest({ kind = 'test', title, description = '', sections },
           entry.answer = index
         }
       } else if (q.type === 'short_answer' && !String(q.answer ?? '').trim()) problems.push(`${at}: short_answer needs the answer.`)
-      else if (q.type === 'long_answer' && !String(q.answer ?? '').trim() && !String(q.rubric ?? '').trim())
-        problems.push(`${at}: long_answer needs a model answer and/or a rubric.`)
+      else if ((q.type === 'long_answer' || q.type === 'speaking') && !String(q.answer ?? '').trim() && !String(q.rubric ?? '').trim())
+        problems.push(`${at}: ${q.type} needs a model answer and/or a rubric.`)
       if (qAudio) entry.audio = qAudio
       key[id] = entry
       section.questions.push({ id, type: q.type, prompt: q.prompt ?? '', choices: q.type === 'multiple_choice' ? (q.choices ?? []).map(String) : undefined, points: Math.max(Number(q.points) || 1, 1), hasAudio: !!qAudio })
@@ -163,6 +169,8 @@ export function listTests(kind) {
 export function getTest(id) {
   const r = row(id)
   if (!r) return null
+  // A timed test whose time ran out (e.g. while the app was closed) is handed in now, with the answers saved so far.
+  if (timeUp(r) && ['new', 'in_progress'].includes(r.status)) return submitTest(id)
   const content = parse(r.content, { sections: [] })
   const key = parse(r.answer_key, {})
   const result = parse(r.result, null)
@@ -190,6 +198,7 @@ export function getTest(id) {
     result: r.kind === 'test' && r.status !== 'graded' ? null : result,
     createdAt: r.created_at,
     submittedAt: r.submitted_at,
+    startedAt: r.started_at ?? null,
     gradedAt: r.graded_at,
   }
 }
@@ -218,10 +227,27 @@ export async function testAudio(id, part) {
 
 // ---------- Answering ----------
 
+const timeLimitOf = (r) => parse(r.content, {}).timeLimit ?? null
+/** Whether a started timed test is past its time (a few seconds' grace for the last answers to be saved). */
+const timeUp = (r) => {
+  const limit = timeLimitOf(r)
+  return !!(limit && r.started_at && Date.now() / 1000 > r.started_at + limit * 60 + 5)
+}
+
+/** Starts a timed test's clock (once). */
+export function startTest(id) {
+  const r = row(id)
+  if (!r) throw new TestError('No such test.')
+  if (!timeLimitOf(r)) throw new TestError('This test has no time limit.')
+  db.prepare("UPDATE tests SET started_at = COALESCE(started_at, unixepoch()), status = CASE WHEN status = 'new' THEN 'in_progress' ELSE status END WHERE id = ?").run(id)
+  return getTest(id)
+}
+
 export function saveAnswers(id, answers) {
   const r = row(id)
   if (!r) throw new TestError('No such test.')
   if (r.kind === 'test' && !['new', 'in_progress', 'grading_failed'].includes(r.status)) throw new TestError('This test was already handed in.')
+  if (timeUp(r)) throw new TestError('Time is up for this test.')
   const merged = { ...parse(r.answers, {}), ...answers }
   db.prepare("UPDATE tests SET answers = ?, status = CASE WHEN status = 'new' THEN 'in_progress' ELSE status END WHERE id = ?").run(JSON.stringify(merged), id)
   return merged
@@ -264,9 +290,20 @@ const gradeSchema = {
       type: 'array',
       items: {
         type: 'object',
-        properties: { id: { type: 'string' }, score: { type: 'number' }, correct: { type: 'boolean' }, feedback: { type: 'string' } },
+        properties: {
+          id: { type: 'string' },
+          score: { type: 'number' },
+          correct: { type: 'boolean' },
+          feedback: { type: 'string' },
+          topic: { type: 'string', description: 'If not fully right: what was missed, in a few words, e.g. "七時 reading (しちじ)" or "で for place of action".' },
+        },
         required: ['id', 'score', 'correct', 'feedback'],
       },
+    },
+    topics: {
+      type: 'array',
+      description: 'For a whole test: a topic for each wrong automatically-checked item, same style as items[].topic.',
+      items: { type: 'object', properties: { id: { type: 'string' }, topic: { type: 'string' } }, required: ['id', 'topic'] },
     },
     summary: { type: 'string', description: 'For a whole test: 2-4 sentences on how it went, what to review. Empty for single checks.' },
   },
@@ -285,6 +322,7 @@ function describeItem(q, k, answer, section, sectionAudio) {
     k.acceptable?.length ? `Also accepted: ${k.acceptable.join(' | ')}` : '',
     k.rubric ? `Rubric: ${k.rubric}` : '',
     k.explanation ? `Explanation: ${k.explanation}` : '',
+    q.type === 'speaking' ? 'This answer was SPOKEN and transcribed by speech recognition: judge what was said (words, grammar, fitness), not kanji/kana choices or punctuation, which the recognizer picked.' : '',
     `Learner's answer: ${q.type === 'multiple_choice' ? (q.choices?.[Number(answer)] ?? '(none)') : String(answer ?? '').trim() || '(none)'}`,
   ]
     .filter(Boolean)
@@ -299,6 +337,7 @@ async function grade(r, ids, { summary }) {
   const all = content.sections.flatMap((s, si) => s.questions.map((q) => ({ q, s, si })))
   const chosen = all.filter(({ q }) => ids.includes(q.id))
   const grades = {}
+  const topics = {} // question id → short label of what was missed (from the grader)
   const forClaude = []
   for (const { q, s, si } of chosen) {
     const auto = autoCheck(q, key[q.id] ?? {}, answers[q.id])
@@ -311,9 +350,10 @@ async function grade(r, ids, { summary }) {
       `Test: ${r.title}${r.description ? ` (${r.description})` : ''}`,
       forClaude.length ? `Grade these items:\n\n${forClaude.map(({ q, s, si }) => describeItem(q, key[q.id] ?? {}, answers[q.id], s, key[`s${si}`]?.audio)).join('\n\n')}` : 'No items need grading.',
       summary
-        ? `Already checked automatically (for the summary only; don't list them in items):\n${Object.entries(grades)
-            .map(([id, g]) => `${id}: ${g.correct ? 'correct' : 'wrong'}`)
-            .join(', ')}\n\nThen write the summary for the whole test.`
+        ? `Already checked automatically (for the summary only; don't list them in items):\n${chosen
+            .filter(({ q }) => grades[q.id])
+            .map(({ q, s }) => `${q.id} [${s.type}] "${q.prompt.replace(/\s+/g, ' ').slice(0, 80)}": ${grades[q.id].correct ? 'correct' : `wrong (answered ${shownAnswer(q, answers[q.id])}, key ${shownAnswer(q, key[q.id]?.answer)})`}`)
+            .join('\n')}\n\nThen write the summary for the whole test, and give a topic for every wrong item (also the automatic ones).`
         : 'Leave the summary empty.',
     ].join('\n\n')
     const { data } = await runClaude({ system: GRADER, prompt, schema: gradeSchema, withTools: false, effort: 'medium' })
@@ -322,20 +362,55 @@ async function grade(r, ids, { summary }) {
       if (!found) continue
       const max = found.q.points
       grades[item.id] = { score: Math.min(Math.max(Number(item.score) || 0, 0), max), max, correct: !!item.correct, feedback: item.feedback ?? '', auto: false }
+      if (item.topic) topics[item.id] = item.topic
     }
+    for (const t of data.topics ?? []) if (t?.id && t?.topic) topics[t.id] ??= t.topic
     summaryText = data.summary ?? ''
     for (const { q } of forClaude) grades[q.id] ??= { score: 0, max: q.points, correct: false, feedback: 'Claude did not grade this one.', auto: false }
+  }
+
+  // Every answer checked here goes to the learner's mistakes (or clears an earlier mistake on the same question).
+  for (const { q, s } of chosen) {
+    const g = grades[q.id]
+    if (!g) continue
+    const k = key[q.id] ?? {}
+    learner.recordResult({
+      testId: r.id,
+      questionId: q.id,
+      sectionType: s.type,
+      topic: topics[q.id] || `${s.title}: ${plainText(q.prompt).slice(0, 60)}`,
+      prompt: plainText(q.prompt),
+      given: shownAnswer(q, answers[q.id]),
+      correct: shownAnswer(q, k.answer),
+      note: g.feedback || k.explanation || '',
+      wasCorrect: g.correct && g.score >= g.max,
+    })
   }
   return { questions: grades, summary: summaryText }
 }
 
+const plainText = (s) =>
+  String(s ?? '')
+    .replace(/\{([^{}|\n]+)\|([^{}|\n]+)\}/g, '$1')
+    .replace(/\{\{[^{}]*\}\}/g, '🔊')
+    .replace(/[*_`#>]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+/** An answer (or key) as readable text: the chosen option for multiple choice. */
+const shownAnswer = (q, a) => (a == null || a === '' ? '' : q.type === 'multiple_choice' ? plainText(q.choices?.[Number(a)] ?? '') : plainText(String(a)))
+
 /** Hands in a test: graded in the background (the app's own checks, then Claude for the rest). */
+let grading = 0
+/** How many tests are being graded right now. */
+export const gradingCount = () => grading
+
 export function submitTest(id) {
   const r = row(id)
   if (!r) throw new TestError('No such test.')
   if (r.kind !== 'test') throw new TestError('Exercises are checked question by question.')
   if (!['new', 'in_progress', 'grading_failed'].includes(r.status)) throw new TestError('This test was already handed in.')
   db.prepare("UPDATE tests SET status = 'grading', error = NULL, submitted_at = COALESCE(submitted_at, unixepoch()) WHERE id = ?").run(id)
+  grading++
   ;(async () => {
     try {
       const ids = parse(r.content, { sections: [] }).sections.flatMap((s) => s.questions.map((q) => q.id))
@@ -346,6 +421,8 @@ export function submitTest(id) {
       db.prepare("UPDATE tests SET status = 'graded', result = ?, graded_at = unixepoch(), result_seen = 0 WHERE id = ?").run(JSON.stringify(result), id)
     } catch (err) {
       db.prepare("UPDATE tests SET status = 'grading_failed', error = ? WHERE id = ?").run(err.message, id)
+    } finally {
+      grading--
     }
   })()
   return getTest(id)
@@ -362,6 +439,37 @@ export async function checkQuestion(id, qid, answer) {
   result.questions = { ...result.questions, ...questions }
   db.prepare('UPDATE tests SET result = ? WHERE id = ?').run(JSON.stringify(result), id)
   return getTest(id)
+}
+
+// ---------- Progress ----------
+
+/** Scores over time and accuracy by kind of section, from every graded test and checked exercise question. */
+export function progressStats() {
+  const rows = db.prepare('SELECT id, kind, title, content, result, status, graded_at, created_at FROM tests ORDER BY id').all()
+  const bySection = {}
+  const tests = []
+  let exerciseChecks = 0
+  for (const r of rows) {
+    const result = parse(r.result, null)
+    if (!result?.questions) continue
+    const content = parse(r.content, { sections: [] })
+    const typeOf = {}
+    for (const s of content.sections) for (const q of s.questions) typeOf[q.id] = s.type
+    for (const [qid, g] of Object.entries(result.questions)) {
+      const t = typeOf[qid] ?? 'other'
+      bySection[t] ??= { score: 0, max: 0, questions: 0 }
+      bySection[t].score += g.score
+      bySection[t].max += g.max
+      bySection[t].questions++
+      if (r.kind === 'exercise') exerciseChecks++
+    }
+    if (r.kind === 'test' && r.status === 'graded') tests.push({ id: r.id, title: r.title, total: result.total, max: result.max, at: r.graded_at ?? r.created_at })
+  }
+  return {
+    tests,
+    bySection: Object.entries(bySection).map(([type, v]) => ({ type, ...v })),
+    exerciseChecks,
+  }
 }
 
 // ---------- The exercise's "Ask Claude" chat ----------

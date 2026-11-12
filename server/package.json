@@ -12,6 +12,7 @@
     "@fastify/static": "^10.1.10",
     "fastify": "^5.12.8",
     "jszip": "^3.10.2",
+    "kuromoji": "^0.1.2",
     "node-html-parser": "^9.0.7",
     "unpdf": "^2.1.0"
   }

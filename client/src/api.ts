@@ -9,14 +9,30 @@ export type ChapterText = { title: string; totalPassages: number; passages: { pa
 export type SearchHit = { bookId: number; book: string; chapter: number; chapterTitle: string; passage: number; snippet: string }
 export type ImportResult = { file: string; book?: Book; error?: string }
 
+const OFFLINE = 'No connection to the computer. Try again in a moment.'
+
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(path, {
-    method,
-    headers: body !== undefined && !(body instanceof FormData) ? { 'content-type': 'application/json' } : undefined,
-    body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
-  })
-  const data = await res.json().catch(() => ({}))
-  if (!res.ok) throw new Error(data.error ?? `${res.status} ${res.statusText}`)
+  let res: Response
+  try {
+    res = await fetch(path, {
+      method,
+      headers: body !== undefined && !(body instanceof FormData) ? { 'content-type': 'application/json' } : undefined,
+      body: body instanceof FormData ? body : body !== undefined ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new Error(OFFLINE) // the phone lost its connection, or the computer is off
+  }
+  let data: { error?: string; kind?: string } | null
+  try {
+    data = await res.json()
+  } catch {
+    // Not an answer from the app (e.g. a proxy's error page while the computer is unreachable).
+    if (!res.ok) throw new Error(OFFLINE)
+    data = null
+  }
+  // This phone was signed out (on the computer, or the password changed): back to the sign-in.
+  if (res.status === 401 && data?.kind === 'login') window.dispatchEvent(new Event('app:login'))
+  if (!res.ok) throw new Error(data?.error ?? `${res.status} ${res.statusText}`)
   return data as T
 }
 
@@ -101,7 +117,7 @@ export const settingsApi = {
 
 // ---------- Tests and exercises ----------
 export type Kind = 'test' | 'exercise'
-export type QuestionType = 'multiple_choice' | 'short_answer' | 'long_answer'
+export type QuestionType = 'multiple_choice' | 'short_answer' | 'long_answer' | 'speaking'
 export type Question = {
   id: string
   type: QuestionType
@@ -133,7 +149,8 @@ export type Test = {
   description: string
   status: TestStatus
   error: string | null
-  content: { sections: Section[] }
+  content: { sections: Section[]; timeLimit?: number; jlpt?: string }
+  startedAt: number | null
   answers: Record<string, string | number>
   result: { questions: Record<string, Grade>; total?: number; max?: number; summary?: string } | null
 }
@@ -146,9 +163,46 @@ export const testsApi = {
   remove: (id: number) => request('DELETE', `/api/tests/${id}`),
   saveAnswers: (id: number, answers: Record<string, string | number>) => request('PUT', `/api/tests/${id}/answers`, { answers }),
   submit: (id: number) => request<Test>('POST', `/api/tests/${id}/submit`, {}),
+  start: (id: number) => request<Test>('POST', `/api/tests/${id}/start`, {}),
   check: (id: number, question: string, answer: string | number | undefined) => request<Test>('POST', `/api/tests/${id}/check`, { question, answer }),
   audio: (id: number, part: string, speed = 'natural') => request<{ url: string }>('POST', `/api/tests/${id}/audio`, { part, speed }),
   chat: (id: number) => request<{ chatId: number }>('GET', `/api/tests/${id}/chat`),
+}
+
+// ---------- The learner ----------
+export type Profile = { lesson: string; notes: string; updatedAt: number | null }
+export type Mistake = {
+  id: number
+  testId: number | null
+  testTitle: string | null
+  questionId: string
+  sectionType: string | null
+  topic: string
+  prompt: string
+  given: string | null
+  correct: string | null
+  note: string | null
+  status: 'open' | 'reviewed' | 'known'
+  createdAt: number
+}
+export type Progress = {
+  tests: { id: number; title: string; total: number; max: number; at: number }[]
+  bySection: { type: string; score: number; max: number; questions: number }[]
+  exerciseChecks: number
+  openMistakes: number
+}
+export const learnerApi = {
+  profile: () => request<Profile>('GET', '/api/learner/profile'),
+  saveProfile: (p: Partial<Profile>) => request<Profile>('PUT', '/api/learner/profile', p),
+  mistakes: (status?: string) => request<Mistake[]>('GET', `/api/learner/mistakes${status ? `?status=${status}` : ''}`),
+  setStatus: (ids: number[], status: Mistake['status']) => request<{ open: number }>('POST', '/api/learner/mistakes/status', { ids, status }),
+  describe: (ids: number[]) => request<{ text: string }>('POST', '/api/learner/mistakes/describe', { ids }),
+  progress: () => request<Progress>('GET', '/api/progress'),
+}
+
+/** Hands a request to the tutor: the app opens the Tutor tab, starts a new chat and sends it (see Tutor and App). */
+export function askTutor(text: string) {
+  window.dispatchEvent(new CustomEvent('tutor:ask', { detail: { text } }))
 }
 
 export type StreamEvent =

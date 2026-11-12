@@ -61,7 +61,8 @@ export const stripFurigana = (text: string) =>
 // Only safe HTML survives (no scripts, no event handlers); ruby is allowed for furigana, and the audio placeholders.
 const schema = {
   ...defaultSchema,
-  tagNames: [...(defaultSchema.tagNames ?? []), 'ruby', 'rt', 'rp', 'span'],
+  // u: JLPT-style questions underline the word being asked about.
+  tagNames: [...(defaultSchema.tagNames ?? []), 'ruby', 'rt', 'rp', 'span', 'u'],
   attributes: {
     ...defaultSchema.attributes,
     span: [['className', 'tts', 'dialogue'], 'dataMode', 'dataVoice', 'dataSpeed', 'dataText', 'dataLines'],
@@ -95,7 +96,7 @@ function Span({ className, children, ...props }: SpanProps) {
   const speed = String(props['data-speed'] ?? '') || 'natural'
   const hidden = props['data-mode'] === 'listen'
   return (
-    <AudioClip load={() => settingsApi.tts([{ text, voice }], speed)} hidden={hidden} label={hidden ? 'Show text' : undefined}>
+    <AudioClip load={() => settingsApi.tts([{ text, voice }], speed)} hidden={hidden} label={hidden ? 'Show text' : undefined} shadow={hidden ? undefined : text.replace(TAGS, '')}>
       <span lang="ja">{children}</span>
     </AudioClip>
   )

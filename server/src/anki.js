@@ -24,6 +24,8 @@ export function anki(action, params = {}, timeoutMs = 30000) {
       return await ankiNow(action, params, timeoutMs)
     } catch (err) {
       if (!(err instanceof NotRunning) || !findAnki()) throw err
+      // The background server (for the phone) has no screen to open Anki on.
+      if (process.env.JPSTUDY_MODE === 'background') throw new AnkiError('Anki is not open on the computer. Open it there (with AnkiConnect), then try again.')
       await launch()
       return ankiNow(action, params, timeoutMs)
     }

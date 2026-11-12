@@ -113,10 +113,32 @@ db.exec(`
   );
 `)
 
+db.exec(`
+  -- Every wrong (or partly wrong) answer from a test or exercise, to study from later.
+  -- status: open | reviewed (sent to Anki or a follow-up exercise) | known (the learner says they've got it now)
+  CREATE TABLE IF NOT EXISTS mistakes (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    test_id      INTEGER REFERENCES tests(id) ON DELETE SET NULL,
+    question_id  TEXT,
+    section_type TEXT,
+    topic        TEXT NOT NULL,
+    prompt       TEXT NOT NULL,
+    given        TEXT,
+    correct      TEXT,
+    note         TEXT,
+    status       TEXT NOT NULL DEFAULT 'open',
+    created_at   INTEGER NOT NULL DEFAULT (unixepoch()),
+    UNIQUE (test_id, question_id)
+  );
+  CREATE INDEX IF NOT EXISTS mistakes_status ON mistakes(status, id);
+`)
+
 // Columns added after the first version.
 const hasColumn = (table, column) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === column)
 // A chat that belongs to an exercise (its "Ask Claude" panel): kept out of the Tutor's chat list.
 if (!hasColumn('chats', 'test_id')) db.exec('ALTER TABLE chats ADD COLUMN test_id INTEGER REFERENCES tests(id) ON DELETE CASCADE')
+// When a timed test was started (its clock runs from here, even while the app is closed).
+if (!hasColumn('tests', 'started_at')) db.exec('ALTER TABLE tests ADD COLUMN started_at INTEGER')
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)

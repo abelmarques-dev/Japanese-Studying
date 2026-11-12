@@ -1,15 +1,23 @@
 import Fastify from 'fastify'
 import fastifyStatic from '@fastify/static'
 import fastifyMultipart from '@fastify/multipart'
-import { createReadStream, existsSync } from 'node:fs'
+import { createReadStream, existsSync, mkdirSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
+import { spawn } from 'node:child_process'
+import { dataDir, db } from './db.js'
+import { backupNow, listBackups, startBackups } from './backup.js'
+import { appOutdated, builtAt, rebuildAndRestart } from './buildInfo.js'
 import { MODEL, findClaudeCode, setApiBase } from './claude.js'
-import { createChat, deleteChat, getChat, listChats, listMessages, renameChat, sendMessage, stopReply } from './chat.js'
-import { SUPPORTED, deleteBook, importBook, listBooks, listChapters, readChapter, searchBooks } from './library.js'
+import { activeReplies, createChat, deleteChat, getChat, listChats, listMessages, renameChat, sendMessage, stopReply } from './chat.js'
+import { registerRemoteRoutes } from './remote.js'
+import { SUPPORTED, deleteBook, importBook, libraryDir, listBooks, listChapters, readChapter, searchBooks } from './library.js'
 import { callTool, toolList } from './tools/index.js'
 import * as anki from './anki.js'
 import * as tests from './tests.js'
 import * as tts from './tts.js'
+import * as learner from './learner.js'
+import * as reading from './reading.js'
+import * as speech from './speech.js'
 import { claudeLimits, refreshLimits } from './claude.js'
 
 // JPSTUDY_PORT=0 picks any free port; JPSTUDY_CLIENT_DIR serves the built client (the desktop app).
@@ -18,6 +26,11 @@ const CLIENT_DIR = process.env.JPSTUDY_CLIENT_DIR
 
 const app = Fastify({ logger: { level: 'warn' }, bodyLimit: 10 * 1024 * 1024 })
 await app.register(fastifyMultipart, { limits: { fileSize: 500 * 1024 * 1024, files: 20 } })
+
+// Phone access (see remote.js): first, so its sign-in check runs before every other route. Claude jobs in progress (replies, test
+// grading) delay a hand-over to the window until they are done.
+let serverPort = PORT
+registerRemoteRoutes(app, { busy: () => activeReplies() + tests.gradingCount(), port: () => serverPort })
 
 const id = (req) => Number(req.params.id)
 const notFound = (reply, what = 'Not found') => reply.code(404).send({ error: what })
@@ -133,12 +146,105 @@ app.delete('/api/tests/:id', async (req) => {
 })
 app.put('/api/tests/:id/answers', guarded(async (req) => ({ answers: tests.saveAnswers(id(req), req.body?.answers ?? {}) })))
 app.post('/api/tests/:id/submit', guarded(async (req) => tests.submitTest(id(req))))
+app.post('/api/tests/:id/start', guarded(async (req) => tests.startTest(id(req))))
 app.post('/api/tests/:id/check', guarded((req) => tests.checkQuestion(id(req), String(req.body?.question), req.body?.answer)))
 app.post(
   '/api/tests/:id/audio',
   guarded(async (req) => ({ url: `/api/audio/${await tests.testAudio(id(req), String(req.body?.part), req.body?.speed)}` })),
 )
 app.get('/api/tests/:id/chat', guarded(async (req) => ({ chatId: tests.askChatId(id(req)) })))
+
+// ---------- Speaking practice: the learner's voice (base64 WAV, 16 kHz mono) ----------
+const wavOf = (req) => {
+  const wav = Buffer.from(String(req.body?.audio ?? ''), 'base64')
+  if (wav.length < 2000) throw new speech.SpeechError('The recording is empty.')
+  return wav
+}
+app.post('/api/speech/assess', guarded(async (req) => speech.assess(wavOf(req), String(req.body?.reference ?? '')), [speech.SpeechError]))
+app.post('/api/speech/transcribe', guarded(async (req) => speech.transcribe(wavOf(req)), [speech.SpeechError]))
+
+// ---------- Reading support (Library): words with readings, dictionary ----------
+// A chapter's passages as words (with furigana for the kanji), for the reader.
+app.get(
+  '/api/books/:id/chapters/:chapter/words',
+  guarded(
+    async (req, reply) => {
+      const ch = readChapter(id(req), Number(req.params.chapter), 1, Infinity)
+      if (!ch) return notFound(reply)
+      const passages = []
+      for (const p of ch.passages) passages.push({ passage: p.passage, lines: await Promise.all(p.text.split('\n').map((line) => reading.words(line))) })
+      return { title: ch.title, passages }
+    },
+    [reading.ReadingError],
+  ),
+)
+app.get(
+  '/api/dictionary',
+  guarded(async (req) => reading.lookup({ word: String(req.query.word ?? ''), base: String(req.query.base ?? ''), reading: String(req.query.reading ?? '') }), [reading.ReadingError]),
+)
+
+// ---------- The learner: profile, mistakes, progress ----------
+app.get('/api/learner/profile', async () => learner.getProfile())
+app.put('/api/learner/profile', async (req) => learner.saveProfile(req.body ?? {}))
+app.get('/api/learner/mistakes', async (req) => learner.listMistakes({ status: req.query.status || null }))
+app.post('/api/learner/mistakes/status', async (req) => {
+  learner.setMistakeStatus((req.body?.ids ?? []).map(Number), String(req.body?.status))
+  return { ok: true, open: learner.openMistakeCount() }
+})
+app.post('/api/learner/mistakes/describe', async (req) => ({ text: learner.describeMistakes((req.body?.ids ?? []).map(Number)) }))
+app.get('/api/progress', async () => ({ ...tests.progressStats(), openMistakes: learner.openMistakeCount() }))
+
+// ---------- The app itself: rebuild banner, backups, maintenance (the Debug page) ----------
+app.get('/api/app/build', async () => ({ packaged: builtAt != null, builtAt, outdated: appOutdated() }))
+app.post('/api/app/rebuild', async (req, reply) => {
+  try {
+    rebuildAndRestart()
+    return { ok: true }
+  } catch (err) {
+    return reply.code(409).send({ error: err.message })
+  }
+})
+
+function folderSize(dir) {
+  if (!existsSync(dir)) return { files: 0, bytes: 0 }
+  let files = 0
+  let bytes = 0
+  for (const f of readdirSync(dir)) {
+    const s = statSync(join(dir, f))
+    if (s.isFile()) {
+      files++
+      bytes += s.size
+    }
+  }
+  return { files, bytes }
+}
+app.get('/api/debug', async () => ({
+  dataDir,
+  builtAt,
+  claudeCode: findClaudeCode(),
+  model: MODEL,
+  backups: listBackups().map(({ file, size }) => ({ file, size })),
+  ankiBackups: folderSize(anki.backupsDir).files,
+  audio: folderSize(tts.audioDir),
+  library: folderSize(libraryDir),
+}))
+app.post('/api/debug/backup', async () => ({ file: backupNow(), backups: listBackups().map(({ file, size }) => ({ file, size })) }))
+app.post('/api/debug/audio', async () => {
+  // Records any test audio that couldn't be recorded when the test was made (e.g. before a key was set).
+  const ids = db.prepare("SELECT id FROM tests WHERE answer_key LIKE '%\"audio\"%'").all().map((r) => r.id)
+  for (const i of ids) await tests.prepareAudio(i)
+  return { tests: ids.length }
+})
+// Opens a folder in the file manager (on the computer running the app, which is the learner's own).
+app.post('/api/debug/open', async (req, reply) => {
+  const dirs = { data: dataDir, backups: join(dataDir, 'backups'), audio: tts.audioDir, library: libraryDir }
+  const dir = dirs[req.body?.what]
+  if (!dir) return reply.code(400).send({ error: 'Unknown folder.' })
+  mkdirSync(dir, { recursive: true })
+  const opener = process.platform === 'win32' ? 'explorer.exe' : process.platform === 'darwin' ? 'open' : 'xdg-open'
+  spawn(opener, [dir], { detached: true, stdio: 'ignore' }).unref()
+  return { ok: true }
+})
 
 // ---------- Library ----------
 app.get('/api/books', async () => listBooks())
@@ -191,15 +297,30 @@ if (CLIENT_DIR && existsSync(CLIENT_DIR)) {
   app.setNotFoundHandler((req, reply) => (req.url.startsWith('/api/') ? reply.code(404).send({ error: 'Not found' }) : reply.sendFile('index.html')))
 }
 
-try {
-  await app.listen({ port: PORT, host: '127.0.0.1' })
-} catch (err) {
-  if (err?.code !== 'EADDRINUSE' || !process.env.JPSTUDY_PORT_FALLBACK) throw err
-  await app.listen({ port: 0, host: '127.0.0.1' })
+// JPSTUDY_PORT_WAIT: the port may still be held for a moment by a server that is stopping (the window closing as the background
+// server starts, or the reverse), so keep trying for a minute before giving up.
+for (let tries = 0; ; tries++) {
+  try {
+    await app.listen({ port: PORT, host: '127.0.0.1' })
+    break
+  } catch (err) {
+    if (err?.code !== 'EADDRINUSE') throw err
+    if (process.env.JPSTUDY_PORT_WAIT && tries < 120) {
+      await new Promise((r) => setTimeout(r, 500))
+      continue
+    }
+    if (!process.env.JPSTUDY_PORT_FALLBACK) throw err
+    await app.listen({ port: 0, host: '127.0.0.1' })
+    break
+  }
 }
 export const port = app.server.address().port
+serverPort = port
 setApiBase(`http://127.0.0.1:${port}`)
 console.log(`Japanese Studying server on http://127.0.0.1:${port}`)
 
 // Pull in changes made on other devices when the app starts (if Anki is open). JPSTUDY_NO_AUTOSYNC=1 turns it off (tests).
 if (!process.env.JPSTUDY_NO_AUTOSYNC) anki.status().then((s) => s.connected && anki.sync())
+
+// A copy of the database once a day (kept 14 days), so a bad day can be undone.
+startBackups()

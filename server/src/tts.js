@@ -37,7 +37,8 @@ export const VOICES = {
 // Speaking rate: natural is a native speaker's normal pace; slow only when the learner asks.
 const AZURE_SPEEDS = { natural: '0%', slow: '-25%', fast: '+12%' }
 const ELEVEN_SPEEDS = { natural: 1, slow: 0.8, fast: 1.1 }
-const ELEVEN_MODEL = () => getSetting('eleven.model', 'eleven_v3')
+// v4 by default: clearly more expressive than v3 with the Japanese Voice Library voices (the learner compared them).
+const ELEVEN_MODEL = () => getSetting('eleven.model', 'eleven_v4')
 const SAMPLE_RATE = 24000 // both services deliver 24 kHz 16-bit mono PCM, so mixed clips join cleanly
 const PAUSE_MS = 450
 

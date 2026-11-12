@@ -4,6 +4,7 @@ import { settingsApi, type ElevenUsage, type Limits, type LimitWindow, type Sett
 const FORMAL_SAMPLES = ['いらっしゃいませ。こちらのシャツは三千円でございます。']
 const CASUAL_SAMPLES = ['[pouting] え〜、うそじゃないよ！本当だってば！', '[hesitant] うーん…ちょっと高いですね…']
 import { AudioClip } from './AudioClip'
+import { PhoneAccess } from './PhoneAccess'
 
 const resetIn = (at: number | null) => {
   if (!at) return ''
@@ -39,7 +40,7 @@ export function UsageMeter({ limits, onClick }: { limits: Limits; onClick: () =>
   )
 }
 
-export function SettingsPage({ limits, onLimits }: { limits: Limits; onLimits: (l: Limits) => void }) {
+export function SettingsPage({ limits, onLimits, remote, active }: { limits: Limits; onLimits: (l: Limits) => void; remote: boolean; active: boolean }) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [key, setKey] = useState('')
   const [region, setRegion] = useState('')
@@ -112,6 +113,8 @@ export function SettingsPage({ limits, onLimits }: { limits: Limits; onLimits: (
         <h2>Settings</h2>
       </header>
       <div className="settings-body">
+        <PhoneAccess remote={remote} active={active} />
+
         <section className="card">
           <h3>Claude plan usage</h3>
           <p className="muted small">Your Claude subscription's limits, as reported with each reply (the same numbers as in Claude's own usage page).</p>
@@ -142,6 +145,8 @@ export function SettingsPage({ limits, onLimits }: { limits: Limits; onLimits: (
           </div>
         </section>
 
+        {!remote && (
+        <>
         <section className="card">
           <h3>Voices (Azure Speech)</h3>
           <p className="muted small">
@@ -191,7 +196,7 @@ export function SettingsPage({ limits, onLimits }: { limits: Limits; onLimits: (
           </label>
           <label className="field">
             <span>Model</span>
-            <select value={settings?.azure.eleven.model ?? 'eleven_v3'} onChange={(e) => saveEleven({ elevenModel: e.target.value })}>
+            <select value={settings?.azure.eleven.model ?? 'eleven_v4'} onChange={(e) => saveEleven({ elevenModel: e.target.value })}>
               <option value="eleven_v3">Eleven v3</option>
               <option value="eleven_v4">Eleven v4</option>
             </select>
@@ -203,6 +208,8 @@ export function SettingsPage({ limits, onLimits }: { limits: Limits; onLimits: (
           </div>
         </section>
 
+        </>
+        )}
         <section className="card">
           <h3>Try a voice</h3>
           <div className="row voice-test">

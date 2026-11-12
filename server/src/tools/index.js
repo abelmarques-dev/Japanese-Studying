@@ -5,6 +5,7 @@ import { listBooks, listChapters, readChapter, searchBooks } from '../library.js
 import * as anki from '../anki.js'
 import { createTest, QUESTION_TYPES, SECTION_TYPES } from '../tests.js'
 import { VOICES } from '../tts.js'
+import * as learner from '../learner.js'
 
 const json = (value) => JSON.stringify(value, null, 1)
 
@@ -176,6 +177,8 @@ tools.push({
       kind: { type: 'string', enum: ['test', 'exercise'] },
       title: { type: 'string' },
       description: { type: 'string', description: 'One or two lines: what it covers (e.g. "Genki I Lessons 5–6: adjectives, likes and dislikes").' },
+      time_limit_minutes: { type: 'number', description: 'Tests only: a time limit. The learner presses Start; when time is up the test is handed in by itself. Use for timed practice and JLPT-style mocks.' },
+      jlpt_level: { type: 'string', enum: ['N5', 'N4', 'N3', 'N2', 'N1'], description: 'For a JLPT-style mock: the level it imitates.' },
       sections: {
         type: 'array',
         items: {
@@ -217,6 +220,29 @@ tools.push({
     const r = createTest(args, chatId)
     if (r.problems) return `Nothing was created; please fix:\n${r.problems.join('\n')}`
     return `Created ${args.kind} #${r.id} "${args.title}" with ${r.questions} questions. It is in the ${args.kind === 'test' ? 'Tests (試験)' : 'Practice (練習)'} tab now. Tell the learner briefly; don't repeat the questions or answers in the chat.`
+  },
+})
+
+// ---------- The learner's profile ----------
+
+tools.push({
+  name: 'update_learner_profile',
+  description:
+    "Updates what the app remembers about the learner (shown to you at the top of every conversation, and to the learner on the Progress " +
+    'page, where they can edit it). Use it when you learn something lasting: which Genki lesson they are on, grammar they have covered or ' +
+    "struggle with, recurring mistakes, goals (e.g. JLPT N5 in July), preferences (e.g. likes dialogues). Don't store one-off details. " +
+    'notes replaces the whole notes text: start from the current notes and edit them; keep them short (under ~250 words, bullet points).',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      lesson: { type: 'string', description: 'Current position, e.g. "Genki I, Lesson 7" (omit to keep).' },
+      notes: { type: 'string', description: 'The full new notes (markdown bullets; omit to keep).' },
+    },
+  },
+  run: ({ lesson, notes }) => {
+    if (lesson === undefined && notes === undefined) return 'Nothing to update.'
+    learner.saveProfile({ lesson, notes })
+    return 'Saved. Mention it to the learner in a few words only if it matters.'
   },
 })
 
