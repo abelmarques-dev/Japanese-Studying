@@ -831,3 +831,129 @@ button.link {
   border-radius: 8px;
   min-height: 34px;
 }
+
+/* Pictures sent with a message */
+.picture-tray {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 8px max(16px, calc((100% - 820px) / 2)) 0;
+}
+.picture-thumb {
+  position: relative;
+  display: inline-block;
+}
+.picture-thumb img {
+  height: 64px;
+  max-width: 120px;
+  object-fit: cover;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  display: block;
+}
+.picture-thumb button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  font-size: 12px;
+  line-height: 18px;
+  background: var(--panel-2);
+}
+.composer .attach {
+  height: 42px;
+  min-width: 42px;
+  padding: 0;
+  font-size: 18px;
+  background: none;
+}
+.composer.dragging {
+  outline: 2px dashed var(--accent);
+  outline-offset: -4px;
+}
+.sent-pictures {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  margin-bottom: 4px;
+}
+.sent-pictures img {
+  height: 110px;
+  max-width: 220px;
+  object-fit: cover;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  display: block;
+}
+
+/* The tutor at work: the line under the reply, and the pulsing mark on the 先生 button */
+.working {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 4px 0 12px;
+  font-size: 13.5px;
+  color: var(--muted);
+}
+/* A sakura blossom, slowly turning (Claude Code itself uses an asterisk). */
+.working-mark {
+  color: var(--accent);
+  font-size: 16px;
+  line-height: 1;
+  display: inline-block;
+  animation: working-spin 4s linear infinite, pulse 2s ease-in-out infinite;
+}
+.working-what {
+  color: var(--text);
+  opacity: 0.85;
+}
+.working-time {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+@keyframes working-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.rail .busy-dot {
+  position: absolute;
+  top: 6px;
+  left: 8px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse 1s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .working-mark,
+  .rail .busy-dot {
+    animation: none;
+  }
+}
+
+/* A folded Anki proposal: one line of what it does, and the toggle */
+.proposal-fold {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+button.link-button {
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--accent);
+  font-size: 13px;
+}
+button.link-button:hover {
+  text-decoration: underline;
+}

@@ -10,6 +10,34 @@ const STATUS_LABEL: Record<Proposal['status'], string> = {
   undone: 'Undone',
 }
 
+/** What a proposal does, in one line: "Add 12 cards to Lesson 3 Vocabulary · Edit 2 cards". */
+function overview(changes: AnkiChange[]) {
+  const groups = new Map<string, number>()
+  const cards = (n: number) => `${n} card${n === 1 ? '' : 's'}`
+  for (const c of changes) {
+    const key =
+      c.type === 'add_note'
+        ? `add|${c.deck}`
+        : c.type === 'move_note'
+          ? `move|${c.deck}`
+          : c.type === 'create_deck'
+            ? `deck|${c.deck}`
+            : c.type
+    groups.set(key, (groups.get(key) ?? 0) + 1)
+  }
+  return [...groups]
+    .map(([key, n]) => {
+      const [kind, deck] = key.split('|')
+      if (kind === 'add') return `Add ${cards(n)} to ${deck}`
+      if (kind === 'move') return `Move ${cards(n)} to ${deck}`
+      if (kind === 'deck') return `New deck ${deck}`
+      if (kind === 'update_note') return `Edit ${cards(n)}`
+      if (kind === 'delete_note') return `Delete ${cards(n)}`
+      return `${n} × ${kind}`
+    })
+    .join(' · ')
+}
+
 const plain = (html: string | undefined) =>
   String(html ?? '')
     .replace(/<br\s*\/?>/gi, '\n')
@@ -23,6 +51,8 @@ const plain = (html: string | undefined) =>
 /** One Anki proposal: what would change, with ticks and editable fields while pending; the outcome and Undo afterwards. */
 export function ProposalCard({ proposal, onChange }: { proposal: Proposal; onChange: (p: Proposal) => void }) {
   const [edits, setEdits] = useState<Record<number, ChangeEdit>>({})
+  // Folded: a one-line count instead of every change. Big proposals and finished ones start folded.
+  const [open, setOpen] = useState(proposal.changes.length <= 3 && proposal.status === 'pending')
   const [busy, setBusy] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const p = proposal
@@ -60,6 +90,13 @@ export function ProposalCard({ proposal, onChange }: { proposal: Proposal; onCha
         <span className={`status ${p.status}`}>{STATUS_LABEL[p.status]}</span>
       </div>
       <p className="summary">{p.summary}</p>
+      <div className="proposal-fold">
+        <span className="muted small">{overview(p.changes)}</span>
+        <button className="link-button" onClick={() => setOpen((o) => !o)}>
+          {open ? 'Hide the changes ▾' : 'Show the changes ▸'}
+        </button>
+      </div>
+      {open && (
       <ul className="changes">
         {p.changes.map((c, i) => (
           <li key={i} className={approved(i) ? '' : 'off'}>
@@ -79,6 +116,7 @@ export function ProposalCard({ proposal, onChange }: { proposal: Proposal; onCha
           </li>
         ))}
       </ul>
+      )}
       {p.log.length > 0 && (
         <details className="log">
           <summary>What happened</summary>

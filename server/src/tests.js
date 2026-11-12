@@ -401,6 +401,18 @@ const shownAnswer = (q, a) => (a == null || a === '' ? '' : q.type === 'multiple
 
 /** Hands in a test: graded in the background (the app's own checks, then Claude for the rest). */
 let grading = 0
+
+/** Tests left 'being corrected' by a server that stopped in the middle: corrected again (their answers are all saved). */
+export function resumeGrading() {
+  for (const { id } of db.prepare("SELECT id FROM tests WHERE status = 'grading'").all()) {
+    db.prepare("UPDATE tests SET status = 'in_progress' WHERE id = ?").run(id)
+    try {
+      submitTest(id)
+    } catch {
+      // left as it is; it can be handed in again
+    }
+  }
+}
 /** How many tests are being graded right now. */
 export const gradingCount = () => grading
 

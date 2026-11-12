@@ -2,6 +2,8 @@ import { Fragment, useEffect, useRef, useState } from 'react'
 import { api, ankiApi, sendMessage, type Chat, type Message, type Proposal, type ToolCall } from './api'
 import { Markdown, stripFurigana } from './Markdown'
 import { ProposalCard } from './ProposalCard'
+import { picturesIn, toPicture } from './pictures'
+import type { Picture } from './api'
 
 const TOOL_LABELS: Record<string, (input: Record<string, unknown>) => string> = {
   list_books: () => 'Looked at your library',
@@ -16,6 +18,49 @@ const TOOL_LABELS: Record<string, (input: Record<string, unknown>) => string> = 
   read_chapter: (i) => `Read book ${i.book_id}, chapter ${i.chapter}`,
 }
 const toolLabel = (t: ToolCall) => TOOL_LABELS[t.name]?.(t.input) ?? `Used ${t.name}`
+
+function ToolList({ tools }: { tools: ToolCall[] }) {
+  return (
+    <ul className="tools">
+      {tools.map((t, j) => (
+        <li key={j}>{toolLabel(t)}</li>
+      ))}
+    </ul>
+  )
+}
+
+/**
+ * A reply with its tool uses where they happened, between the paragraphs written before and after them (as in Claude Code).
+ * Replies saved before positions were recorded show their tools above the text.
+ */
+function AssistantBody({ m }: { m: Message }) {
+  if (!m.tools.length) return m.content ? <Markdown text={m.content} /> : null
+  if (m.tools.some((t) => t.at == null))
+    return (
+      <>
+        <ToolList tools={m.tools} />
+        {m.content && <Markdown text={m.content} />}
+      </>
+    )
+  const parts: ({ text: string } | { tools: ToolCall[] })[] = []
+  let from = 0
+  for (const tool of [...m.tools].sort((a, b) => a.at! - b.at!)) {
+    const at = Math.min(Math.max(tool.at!, from), m.content.length)
+    const text = m.content.slice(from, at)
+    if (text.trim()) parts.push({ text })
+    const last = parts[parts.length - 1]
+    if (last && 'tools' in last) last.tools.push(tool)
+    else parts.push({ tools: [tool] })
+    from = at
+  }
+  const rest = m.content.slice(from)
+  if (rest.trim()) parts.push({ text: rest })
+  return (
+    <>
+      {parts.map((p, i) => ('tools' in p ? <ToolList key={i} tools={p.tools} /> : <Markdown key={i} text={p.text} />))}
+    </>
+  )
+}
 
 const STARTERS = [
   'Quiz me on Genki I Lesson 3 vocabulary, one word at a time.',
@@ -45,7 +90,51 @@ const store = {
 const draftKey = (chatId: number | null) => `tutor.draft.${chatId ?? 'new'}`
 const OPEN_CHAT = 'tutor.openChat'
 
-export function Tutor({ active, onPendingChange }: { active: boolean; onPendingChange: () => void }) {
+type Work = { started: number; lastAt: number; last: 'start' | 'text' | 'tool'; tool: ToolCall | null }
+
+// What a running tool is doing, in the present tense (the finished line in the reply says what it did).
+const DOING: Record<string, string> = {
+  list_books: 'Looking at your library',
+  list_chapters: 'Looking at a book',
+  search_books: 'Searching your books',
+  read_chapter: 'Reading a chapter',
+  anki_decks: 'Looking at your Anki decks',
+  anki_note_types: 'Looking at your note types',
+  anki_find_notes: 'Searching Anki',
+  anki_card_stats: 'Checking review stats',
+  anki_propose_changes: 'Preparing Anki changes',
+  create_test: 'Writing the test',
+  update_learner_profile: 'Updating your profile',
+}
+
+/** Shown under the reply while the tutor works: a moving mark, how long it has been at it, and what it's doing right now. */
+function WorkingIndicator({ work }: { work: { current: Work } }) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    const t = setInterval(() => tick((n) => n + 1), 400)
+    return () => clearInterval(t)
+  }, [])
+  const w = work.current
+  const now = Date.now()
+  const seconds = Math.floor((now - w.started) / 1000)
+  const quiet = now - w.lastAt
+  // Text arriving: writing. Right after a tool started: that tool. Otherwise (between steps, or before the first word): thinking.
+  const doing =
+    w.last === 'text' && quiet < 1200
+      ? 'Writing'
+      : w.last === 'tool' && w.tool && quiet < 3000 // lookups finish in a second or two; after that it's thinking about the results
+        ? `${DOING[w.tool.name] ?? 'Working'}${w.tool.name === 'anki_find_notes' || w.tool.name === 'search_books' ? `: ${String(w.tool.input.query ?? '').slice(0, 40)}` : ''}`
+        : 'Thinking'
+  return (
+    <div className="working" aria-live="polite">
+      <span className="working-mark" aria-hidden="true">✿</span>
+      <span className="working-what">{doing}…</span>
+      <span className="working-time">{seconds}s</span>
+    </div>
+  )
+}
+
+export function Tutor({ active, onPendingChange, onBusy }: { active: boolean; onPendingChange: () => void; onBusy?: (busy: boolean) => void }) {
   const [chats, setChats] = useState<Chat[]>([])
   const [current, setCurrent] = useState<number | null>(() => Number(store.get(OPEN_CHAT)) || null)
   const [messages, setMessages] = useState<Message[]>([])
@@ -56,6 +145,8 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
     store.set(draftKey(current), text)
   }
   const [busy, setBusy] = useState(false)
+  // The rail's 先生 button shows the tutor working, also from other tabs.
+  useEffect(() => onBusy?.(busy), [busy])
   const [error, setError] = useState<string | null>(null)
   const [proposals, setProposals] = useState<Proposal[]>([])
   const [furigana, setFurigana] = useState(() => localStorage.getItem('furigana') !== 'off')
@@ -63,16 +154,62 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
   const input = useRef<HTMLTextAreaElement>(null)
   // The chat a reply is streaming into: its messages live in state, so switching to it must not reload them over the stream.
   const streaming = useRef<number | null>(null)
+  // What the tutor is doing right now (for the working indicator).
+  const work = useRef<Work>({ started: 0, lastAt: 0, last: 'start', tool: null })
+  // Pictures waiting to be sent with the next message (pasted, dropped or picked with 📎).
+  const [pictures, setPictures] = useState<Picture[]>([])
+  const [dragging, setDragging] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  async function addPictures(files: File[]) {
+    try {
+      const made = await Promise.all(files.map((f) => toPicture(f, f.name || 'screenshot')))
+      setPictures((all) => {
+        const next = [...all, ...made]
+        if (next.length > 10) setError('At most 10 pictures per message: send these, then the rest.')
+        return next.slice(0, 10)
+      })
+    } catch (e) {
+      setError((e as Error).message)
+    }
+  }
 
+  // The first time the list loads on a device that has no open chat remembered (e.g. the phone), the most recent conversation opens.
+  const firstLoad = useRef(true)
   const loadChats = () =>
     api
       .chats()
       .then((list) => {
         setChats(list)
-        // The remembered chat was deleted: show the start screen instead.
-        setCurrent((c) => (c != null && !list.some((x) => x.id === c) ? null : c))
+        const first = firstLoad.current
+        firstLoad.current = false
+        setCurrent((c) => {
+          if (c != null && !list.some((x) => x.id === c)) return null // the remembered chat was deleted: the start screen
+          if (c == null && first && list.length) return list[0].id
+          return c
+        })
       })
       .catch((e) => setError(e.message))
+  // The phone and the computer share the same conversations: coming back to this page (or to the app) picks up what the other
+  // device wrote meanwhile. Not while a reply is streaming here (it would be overwritten).
+  const refresh = () => {
+    if (streaming.current != null) return
+    loadChats()
+    if (current != null) api.messages(current).then(setMessages).catch(() => {})
+  }
+  const refreshRef = useRef(refresh)
+  refreshRef.current = refresh
+  useEffect(() => {
+    if (active) refreshRef.current()
+  }, [active])
+  useEffect(() => {
+    const onBack = () => document.visibilityState === 'visible' && refreshRef.current()
+    document.addEventListener('visibilitychange', onBack)
+    window.addEventListener('focus', onBack)
+    return () => {
+      document.removeEventListener('visibilitychange', onBack)
+      window.removeEventListener('focus', onBack)
+    }
+  }, [])
   // Anki proposals made in this chat, shown under the reply that made them.
   const loadProposals = (chatId: number | null) => {
     if (chatId == null) return setProposals([])
@@ -144,11 +281,15 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
 
   async function send(text = draft, inNewChat = false) {
     const content = text.trim()
-    if (!content) return
+    // The pictures waiting in the tray go with a message typed here (not with requests from other pages).
+    const withPictures = text === draft && !inNewChat ? pictures : []
+    if (!content && !withPictures.length) return
     if (busy) return setError('The tutor is still answering. Try again when it has finished.')
     setError(null)
     setBusy(true)
+    work.current = { started: Date.now(), lastAt: Date.now(), last: 'start', tool: null }
     if (text === draft && !inNewChat) setDraft('') // sending the draft (not a starter suggestion): clear it, and its saved copy
+    if (withPictures.length) setPictures([])
     let chatId = inNewChat ? null : current
     streaming.current = chatId
     try {
@@ -167,12 +308,20 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
           setMessages((ms) => [...ms, ev.message, pending])
           loadChats() // a new chat gets its title from this first message
         }
-        else if (ev.type === 'text') update((m) => ({ ...m, content: m.content + ev.text }))
-        else if (ev.type === 'tool') update((m) => ({ ...m, tools: [...m.tools, { name: ev.name, input: ev.input }] }))
+        else if (ev.type === 'text') {
+          work.current = { ...work.current, lastAt: Date.now(), last: 'text' }
+          update((m) => ({ ...m, content: m.content + ev.text }))
+        }
+        else if (ev.type === 'tool') {
+          work.current = { ...work.current, lastAt: Date.now(), last: 'tool', tool: { name: ev.name, input: ev.input } }
+          update((m) => ({ ...m, tools: [...m.tools, { name: ev.name, input: ev.input, at: ev.at ?? m.content.length }] }))
+        }
         else if (ev.type === 'done' || ev.type === 'error') update(() => ev.message)
-      })
+      }, undefined, withPictures)
     } catch (e) {
       setError((e as Error).message)
+      // Not sent: give the pictures back, so they aren't lost.
+      if (withPictures.length) setPictures((p) => (p.length ? p : withPictures))
     } finally {
       setBusy(false)
       streaming.current = null
@@ -184,6 +333,15 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
   }
 
   sendRef.current = send
+
+  // A reply running in this chat that this window isn't receiving (started before the window was reopened, or on the other device):
+  // shown as in progress, and looked at every few seconds until it is done.
+  const elsewhere = !busy && !!chats.find((c) => c.id === current)?.running
+  useEffect(() => {
+    if (!elsewhere || !active) return
+    const t = setInterval(() => refreshRef.current(), 4000)
+    return () => clearInterval(t)
+  }, [elsewhere, active])
 
   // Each proposal goes after the first reply that finished after it was made (the reply that made it); if none yet, at the end.
   const homeOf = (p: Proposal) => {
@@ -197,7 +355,6 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
   }
 
   const last = messages[messages.length - 1]
-  const thinking = busy && last?.role === 'assistant' && !last.content
 
   return (
     <div className="tutor">
@@ -264,14 +421,17 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
           {messages.map((m, i) => (
             <Fragment key={m.id ?? `p${i}`}>
             <div className={`message ${m.role}`}>
-              {m.tools.length > 0 && (
-                <ul className="tools">
-                  {m.tools.map((t, j) => (
-                    <li key={j}>🔎 {toolLabel(t)}</li>
+              {m.role === 'user' && m.tools.length > 0 && <ToolList tools={m.tools} />}
+              {m.images && m.images.length > 0 && (
+                <div className="sent-pictures">
+                  {m.images.map((f) => (
+                    <a key={f} href={`/api/images/${f}`} target="_blank" rel="noreferrer" title="Open full size">
+                      <img src={`/api/images/${f}`} alt="" />
+                    </a>
                   ))}
-                </ul>
+                </div>
               )}
-              {m.role === 'user' ? <div className="user-text">{m.content}</div> : m.content && <Markdown text={m.content} />}
+              {m.role === 'user' ? <div className="user-text">{m.content}</div> : <AssistantBody m={m} />}
               {m.error && <div className="error">⚠ {m.error}</div>}
               {m.role === 'assistant' && m.content && !(busy && i === messages.length - 1) && (
                 <button className="copy" title="Copy without furigana" onClick={() => navigator.clipboard.writeText(stripFurigana(m.content))}>
@@ -284,22 +444,81 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
             ))}
             </Fragment>
           ))}
-          {thinking && <div className="thinking">Thinking…</div>}
+          {busy && <WorkingIndicator work={work} />}
+          {elsewhere && (
+            <div className="working" aria-live="polite">
+              <span className="working-mark" aria-hidden="true">
+                ✿
+              </span>
+              <span className="working-what">Still writing a reply…</span>
+              <span className="working-time">it appears here when it's done</span>
+            </div>
+          )}
           <div ref={bottom} />
         </div>
 
         {error && <div className="error banner">⚠ {error}</div>}
+        {pictures.length > 0 && (
+          <div className="picture-tray">
+            {pictures.map((p, i) => (
+              <span key={i} className="picture-thumb" title={p.name}>
+                <img src={p.preview} alt={p.name} />
+                <button type="button" title="Remove" onClick={() => setPictures((all) => all.filter((_, j) => j !== i))}>
+                  ×
+                </button>
+              </span>
+            ))}
+            <span className="muted small">
+              {pictures.length} picture{pictures.length === 1 ? '' : 's'} will be sent with your message
+            </span>
+          </div>
+        )}
         <form
-          className="composer"
+          className={`composer ${dragging ? 'dragging' : ''}`}
           onSubmit={(e) => {
             e.preventDefault()
             send()
           }}
+          onDragOver={(e) => {
+            if ([...e.dataTransfer.items].some((i) => i.type.startsWith('image/'))) {
+              e.preventDefault()
+              setDragging(true)
+            }
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={(e) => {
+            const files = picturesIn(e.dataTransfer.items)
+            if (!files.length) return
+            e.preventDefault()
+            setDragging(false)
+            addPictures(files)
+          }}
         >
+          <button type="button" className="attach" title="Add pictures (or paste them with Ctrl+V, or drop them here)" onClick={() => picker.current?.click()}>
+            📎
+          </button>
+          <input
+            ref={picker}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            hidden
+            onChange={(e) => {
+              addPictures([...(e.target.files ?? [])])
+              e.target.value = ''
+            }}
+          />
           <textarea
             ref={input}
             value={draft}
-            placeholder="Ask anything, or write in Japanese for corrections… (Enter to send, Shift+Enter for a new line)"
+            placeholder="Ask anything, or write in Japanese for corrections… Paste screenshots with Ctrl+V. (Enter to send, Shift+Enter for a new line)"
+            onPaste={(e) => {
+              const files = picturesIn(e.clipboardData?.items)
+              if (files.length) {
+                e.preventDefault()
+                addPictures(files)
+              }
+            }}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
               // Enter while composing Japanese with the IME confirms the conversion; it must not send.
@@ -315,7 +534,7 @@ export function Tutor({ active, onPendingChange }: { active: boolean; onPendingC
               Stop
             </button>
           ) : (
-            <button className="primary" type="submit" disabled={!draft.trim()}>
+            <button className="primary" type="submit" disabled={!draft.trim() && !pictures.length}>
               Send
             </button>
           )}

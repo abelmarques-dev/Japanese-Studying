@@ -119,6 +119,7 @@ export async function runClaude({
   effort = 'medium',
   withTools = true,
   schema = null,
+  images = [],
   onEvent = () => {},
   signal,
 }) {
@@ -141,6 +142,8 @@ export async function runClaude({
     '--disable-slash-commands',
     ...(withTools ? ['--mcp-config', mcpFile, '--allowedTools', 'mcp__study'] : []),
     ...(schema ? ['--json-schema', JSON.stringify(schema)] : []),
+    // With pictures, the message goes in as JSON (pictures and text together) instead of plain text.
+    ...(images.length ? ['--input-format', 'stream-json'] : []),
     ...(sessionId ? (resume ? ['--resume', sessionId] : ['--session-id', sessionId]) : ['--no-session-persistence']),
   ]
   // An API key in the environment would make Claude Code bill it instead of the subscription.
@@ -200,7 +203,18 @@ export async function runClaude({
         signal?.removeEventListener('abort', onAbort)
         resolve()
       })
-      child.stdin.end(prompt, 'utf8')
+      child.stdin.end(
+        images.length
+          ? JSON.stringify({
+              type: 'user',
+              message: {
+                role: 'user',
+                content: [...images.map((i) => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } })), { type: 'text', text: prompt }],
+              },
+            }) + '\n'
+          : prompt,
+        'utf8',
+      )
     })
   } finally {
     rmSync(promptFile, { force: true })
@@ -222,8 +236,9 @@ export async function runClaude({
       for (const block of msg.message?.content ?? []) {
         if (block.type === 'tool_use') {
           const name = String(block.name).replace(/^mcp__study__/, '')
-          tools.push({ name, input: block.input })
-          onEvent({ type: 'tool', name, input: block.input })
+          // at: where in the reply's text the tool was used, so the window can show it there (between the paragraphs).
+          tools.push({ name, input: block.input, at: text.length })
+          onEvent({ type: 'tool', name, input: block.input, at: text.length })
         }
       }
     } else if (msg.type === 'rate_limit_event') {
@@ -247,9 +262,10 @@ export async function runClaude({
   return {
     // The streamed text is what was shown; the final result is only the last block, so prefer the stream.
     text: text.trim() || (typeof result.result === 'string' ? result.result : ''),
+    // Positions are counted in the text as streamed; the stored text has its leading blank lines trimmed.
+    tools: tools.map((t) => ({ ...t, at: Math.max(0, Math.min(t.at - (text.length - text.trimStart().length), text.trim().length)) })),
     data: schema ? result.structured_output : null,
     sessionId: result.session_id ?? sessionId,
-    tools,
     apiCost: typeof result.total_cost_usd === 'number' ? result.total_cost_usd : null,
     ms: Date.now() - started,
   }

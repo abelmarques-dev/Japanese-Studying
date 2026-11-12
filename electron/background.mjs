@@ -7,6 +7,8 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+// Not the release folder as the current folder: programs started from here (Anki…) would keep it in use and block rebuilds.
+process.chdir(homedir())
 // Where Electron keeps the app's things (app.getPath('userData')), worked out by hand: Electron is not loaded in this mode.
 const userData =
   process.platform === 'win32'

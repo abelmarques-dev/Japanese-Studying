@@ -82,6 +82,12 @@ Claude makes them with the `create_test` tool (`server/src/tests.js`).
 - **Shadowing:** the 🎤 on `{{say}}` clips sends the recording to Azure's speech recognition with pronunciation assessment (ja-JP). It shows overall and per-word scores (rough: Azure's own voice scores 63–97 per word).
 - **Speaking questions** (question type `speaking`, section type `speaking`): the recording is transcribed, the transcript becomes the answer, and the grader judges what was said, not the recognizer's spelling.
 
+## Pictures in the Tutor (`server/src/images.js`, `client/src/pictures.ts`)
+- **Adding:** paste (Ctrl+V), drop, or 📎 pick up to 10 PNG/JPEG/WebP/GIF pictures per message. Ones over 2400 px on the long side are scaled down in the window (PNG, or JPEG if still over ~6 MB).
+- **Storage:** they're saved as `data/images/<sha1>.<ext>`, listed with the message (`messages.images`), and shown above it (`/api/images/<file>`).
+- **Sending:** with pictures, Claude Code gets the message as stream-json input (image blocks plus the text). Resumed sessions keep them, and a replayed transcript only mentions them.
+- **Tutor prompt:** for vocabulary pages → Anki, list the page, search Anki for each word, and propose only the missing ones in the matching deck and style, at most ~40 per proposal.
+
 ## Phone access (Settings › Phone access; `server/src/remote.js`)
 Adapted from the Chatroom app. The phone uses this same server on the computer. There is no sync.
 

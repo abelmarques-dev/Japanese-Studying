@@ -227,7 +227,51 @@ export function Library() {
               ))}
             </article>
           ) : (
-            <div className="empty muted">{book ? 'Pick a chapter.' : books.length ? 'Pick a book.' : 'Add a book to get started.'}</div>
+            <div className="empty muted">
+              <span className="desktop-only">{book ? 'Pick a chapter.' : books.length ? 'Pick a book.' : 'Add a book to get started.'}</span>
+              {/* On a phone the shelf and chapter lists are tucked behind ☰: with nothing open, they're shown here instead. */}
+              <div className="phone-only inline-list">
+                {book ? (
+                  <>
+                    <h3>
+                      {book.title}{' '}
+                      <button className="link-button" onClick={() => setBook(null)}>
+                        ‹ All books
+                      </button>
+                    </h3>
+                    <ul>
+                      {chapters.map((c) => (
+                        <li
+                          key={c.chapter}
+                          onClick={() => {
+                            setHighlight(null)
+                            setChapter(c.chapter)
+                          }}
+                        >
+                          <span className="title">{c.title}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                ) : (
+                  <>
+                    <h3>Books</h3>
+                    {books.length === 0 && <p className="muted small">No books yet. Add them from the computer, or with ☰ › + Add books.</p>}
+                    <ul>
+                      {books.map((b) => (
+                        <li key={b.id} onClick={() => setBook(b)}>
+                          <span className="title">{b.title}</span>
+                          <span className="meta">
+                            <span>{b.author ?? ''}</span>
+                            <span>{b.chapters} ch</span>
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            </div>
           )}
         </div>
       </section>

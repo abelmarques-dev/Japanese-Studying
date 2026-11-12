@@ -1,8 +1,11 @@
 // Talking to the app's server.
 
-export type Chat = { id: number; title: string; updatedAt: number }
-export type ToolCall = { name: string; input: Record<string, unknown> }
-export type Message = { id?: number; role: 'user' | 'assistant'; content: string; tools: ToolCall[]; error: string | null; createdAt?: number }
+export type Chat = { id: number; title: string; updatedAt: number; running?: boolean }
+// at: where in the reply's text it was used (older replies have none: their tools are shown above the text).
+export type ToolCall = { name: string; input: Record<string, unknown>; at?: number }
+export type Message = { id?: number; role: 'user' | 'assistant'; content: string; tools: ToolCall[]; images?: string[]; error: string | null; createdAt?: number }
+/** A picture to send with a message: its type and its bytes as base64. */
+export type Picture = { type: string; data: string; name?: string; preview?: string }
 export type Book = { id: number; title: string; author: string | null; format: string; chars: number; chapters: number; addedAt: number }
 export type Chapter = { chapter: number; title: string; chars: number; passages: number }
 export type ChapterText = { title: string; totalPassages: number; passages: { passage: number; text: string }[] }
@@ -208,16 +211,16 @@ export function askTutor(text: string) {
 export type StreamEvent =
   | { type: 'user'; message: Message }
   | { type: 'text'; text: string }
-  | { type: 'tool'; name: string; input: Record<string, unknown> }
+  | { type: 'tool'; name: string; input: Record<string, unknown>; at?: number }
   | { type: 'done'; message: Message }
   | { type: 'error'; message: Message }
 
 /** Sends a message and calls onEvent for each event of the streamed reply. */
-export async function sendMessage(chatId: number, content: string, onEvent: (ev: StreamEvent) => void, question?: string) {
+export async function sendMessage(chatId: number, content: string, onEvent: (ev: StreamEvent) => void, question?: string, images: Picture[] = []) {
   const res = await fetch(`/api/chats/${chatId}/messages`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ content, question }),
+    body: JSON.stringify({ content, question, images: images.map(({ type, data }) => ({ type, data })) }),
   })
   if (!res.ok || !res.body) {
     const data = await res.json().catch(() => ({}))

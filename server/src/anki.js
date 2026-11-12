@@ -84,7 +84,8 @@ export function launch() {
       if (!exe) throw new AnkiError('Anki was not found. Start it yourself, or set JPSTUDY_ANKI_PATH.')
       // JPSTUDY_ANKI_ARGS (a JSON list) is for tests, which start a fake AnkiConnect in Anki's place.
       const args = process.env.JPSTUDY_ANKI_ARGS ? JSON.parse(process.env.JPSTUDY_ANKI_ARGS) : []
-      spawn(exe, args, { detached: true, stdio: 'ignore' }).unref()
+      // Started from the home folder, not the app's: Anki would keep that folder in use, and the app couldn't be rebuilt.
+      spawn(exe, args, { detached: true, stdio: 'ignore', cwd: homedir() }).unref()
       for (let i = 0; i < 45; i++) {
         await new Promise((r) => setTimeout(r, 1000))
         if ((await status()).connected) {

@@ -269,12 +269,31 @@ main.hidden {
 .message:hover .copy {
   opacity: 1;
 }
+/* Tool uses, shown where they happened in a reply (as in Claude Code): small muted lines with a dot. */
 .tools {
   list-style: none;
   padding: 0;
-  margin: 0 0 6px;
-  font-size: 12px;
+  margin: 8px 0;
+  font-size: 12.5px;
   color: var(--muted);
+}
+.tools li {
+  position: relative;
+  padding: 1px 0 1px 16px;
+  line-height: 1.5;
+}
+.tools li::before {
+  content: '';
+  position: absolute;
+  left: 3px;
+  top: 0.62em;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--good);
+}
+.markdown + .tools {
+  margin-top: 10px;
 }
 .thinking {
   color: var(--muted);
@@ -500,18 +519,23 @@ rt {
 .rail button {
   position: relative;
 }
+/* The badge's number is centred by flexbox, not line-height: the Japanese font's tall line metrics put it low otherwise. */
 .rail .dot {
   position: absolute;
   top: 2px;
   right: 8px;
+  box-sizing: border-box;
   min-width: 18px;
   height: 18px;
   padding: 0 5px;
   border-radius: 9px;
   background: var(--accent);
   color: white;
-  font-size: 11px;
-  line-height: 18px;
+  font: 700 11px/1 system-ui, 'Segoe UI', sans-serif;
+  font-variant-numeric: tabular-nums;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 .anki-page {
   flex: 1;

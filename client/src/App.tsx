@@ -22,6 +22,8 @@ const PAGES: { id: Page; label: string; jp: string }[] = [
 export function App({ remote = false }: { remote?: boolean }) {
   // Phone screens: the side lists (chats, tests, books…) slide in as a drawer from the ☰ button.
   const [lists, setLists] = useState(false)
+  // The tutor is writing a reply (the 先生 button pulses, also while another tab is open).
+  const [tutorBusy, setTutorBusy] = useState(false)
   const [page, setPage] = useState<Page>(() => {
     try {
       return (localStorage.getItem('page') as Page) || 'tutor'
@@ -110,6 +112,7 @@ export function App({ remote = false }: { remote?: boolean }) {
             <span className="jp">{p.jp}</span>
             <span className="label">{p.label}</span>
             {badge(p.id) > 0 && <span className="dot">{badge(p.id)}</span>}
+            {p.id === 'tutor' && tutorBusy && <span className="busy-dot" title="先生 is working" />}
           </button>
         ))}
         <button className={`lists-toggle ${lists ? "active" : ""}`} onClick={() => setLists((v) => !v)} title="Lists">
@@ -132,7 +135,7 @@ export function App({ remote = false }: { remote?: boolean }) {
       {/* Every page stays alive while another is shown, so an open chat, a half-typed message or a reply being written
           is still there when you come back. */}
       <main className={page === 'tutor' ? '' : 'hidden'}>
-        <Tutor active={page === 'tutor'} onPendingChange={afterReply} />
+        <Tutor active={page === 'tutor'} onPendingChange={afterReply} onBusy={setTutorBusy} />
       </main>
       <main className={page === 'tests' ? '' : 'hidden'}>
         <TestsPage kind="test" active={page === 'tests'} onSeen={checkUnseen} />

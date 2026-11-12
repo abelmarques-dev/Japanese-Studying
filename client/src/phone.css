@@ -110,8 +110,8 @@
   flex: 1;
 }
 
-/* The ☰ button exists for phones only. */
-.lists-toggle {
+/* The ☰ button exists for phones only (.rail button would show it otherwise). */
+.rail .lists-toggle {
   display: none;
 }
 
@@ -170,7 +170,7 @@
   .rail-pair {
     width: auto;
   }
-  .lists-toggle {
+  .rail .lists-toggle {
     display: block;
     font-size: 20px;
   }
@@ -312,5 +312,56 @@
   }
   .mistake-actions .spacer {
     display: none;
+  }
+}
+
+/* Things shown only on a phone, or only on the computer. */
+.phone-only {
+  display: none;
+}
+@media (max-width: 700px) {
+  .phone-only {
+    display: block;
+  }
+  .desktop-only {
+    display: none;
+  }
+  /* With nothing open, the page shows its list (which otherwise lives behind ☰). */
+  .test-empty,
+  .reader .empty {
+    display: block;
+    align-self: stretch;
+    width: 100%;
+    margin: 0;
+    text-align: left;
+    padding: 12px;
+    overflow-y: auto;
+  }
+  .inline-list h3 {
+    margin: 4px 0 8px;
+    font-size: 15px;
+    color: var(--text);
+  }
+  .inline-list ul {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .inline-list li {
+    display: flex;
+    flex-direction: column;
+    padding: 12px;
+    margin-bottom: 8px;
+    border-radius: 10px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    color: var(--text);
+    cursor: pointer;
+  }
+  .inline-list li .meta {
+    display: flex;
+    justify-content: space-between;
+    font-size: 12px;
+    color: var(--muted);
   }
 }

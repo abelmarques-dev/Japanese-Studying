@@ -18,13 +18,14 @@ import * as tts from './tts.js'
 import * as learner from './learner.js'
 import * as reading from './reading.js'
 import * as speech from './speech.js'
+import { imagesDir, isImageFile, mimeOf } from './images.js'
 import { claudeLimits, refreshLimits } from './claude.js'
 
 // JPSTUDY_PORT=0 picks any free port; JPSTUDY_CLIENT_DIR serves the built client (the desktop app).
 const PORT = Number(process.env.JPSTUDY_PORT ?? 3101)
 const CLIENT_DIR = process.env.JPSTUDY_CLIENT_DIR
 
-const app = Fastify({ logger: { level: 'warn' }, bodyLimit: 10 * 1024 * 1024 })
+const app = Fastify({ logger: { level: 'warn' }, bodyLimit: 60 * 1024 * 1024 /* pictures sent with a message */ })
 await app.register(fastifyMultipart, { limits: { fileSize: 500 * 1024 * 1024, files: 20 } })
 
 // Phone access (see remote.js): first, so its sign-in check runs before every other route. Claude jobs in progress (replies, test
@@ -61,7 +62,8 @@ app.post('/api/chats/:id/stop', async (req) => {
 // In an exercise's chat, `question` (e.g. "q3") tells Claude which question the learner is on (see tests.askContext).
 app.post('/api/chats/:id/messages', async (req, reply) => {
   const content = String(req.body?.content ?? '').trim()
-  if (!content) return reply.code(400).send({ error: 'Empty message.' })
+  const images = Array.isArray(req.body?.images) ? req.body.images : []
+  if (!content && !images.length) return reply.code(400).send({ error: 'Empty message.' })
   const chat = getChat(id(req))
   if (!chat) return notFound(reply)
   const context = chat.test_id ? tests.askContext(chat.test_id, String(req.body?.question ?? '')) : ''
@@ -69,13 +71,18 @@ app.post('/api/chats/:id/messages', async (req, reply) => {
   const res = reply.raw
   res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache', connection: 'keep-alive' })
   const emit = (ev) => {
-    if (!res.writableEnded) res.write(`data: ${JSON.stringify(ev)}\n\n`)
+    // Once the window has gone (closed, or the phone lost its connection), the reply carries on without it.
+    if (res.writableEnded || res.destroyed) return
+    try {
+      res.write(`data: ${JSON.stringify(ev)}\n\n`)
+    } catch {
+      // the connection closed between the check and the write
+    }
   }
-  // Closing the window (or the request) stops the reply.
-  const disconnected = new AbortController()
-  res.on('close', () => disconnected.abort())
+  // The reply goes on even if the window closes or the phone loses its connection: it is saved, and shows up when the chat is
+  // opened again. Only Stop (POST /api/chats/:id/stop) ends it early.
   try {
-    await sendMessage(id(req), content, emit, disconnected.signal, context)
+    await sendMessage(id(req), content, emit, undefined, context, images)
   } catch (err) {
     emit({ type: 'error', message: { role: 'assistant', content: '', error: err.message } })
   }
@@ -116,6 +123,13 @@ app.post(
     return { url: `/api/audio/${file}` }
   }),
 )
+// Pictures sent with messages (see images.js).
+app.get('/api/images/:file', async (req, reply) => {
+  const file = String(req.params.file)
+  const path = join(imagesDir, file)
+  if (!isImageFile(file) || !existsSync(path)) return notFound(reply)
+  return reply.header('cache-control', 'public, max-age=31536000, immutable').type(mimeOf(file)).send(createReadStream(path))
+})
 app.get('/api/audio/:file', async (req, reply) => {
   const file = String(req.params.file)
   const path = join(tts.audioDir, file)
@@ -324,3 +338,6 @@ if (!process.env.JPSTUDY_NO_AUTOSYNC) anki.status().then((s) => s.connected && a
 
 // A copy of the database once a day (kept 14 days), so a bad day can be undone.
 startBackups()
+
+// A test whose correction was cut off (the app was closed or crashed while grading) is corrected again now.
+tests.resumeGrading()

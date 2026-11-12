@@ -7,15 +7,29 @@ import { fileURLToPath } from 'node:url'
 import { db } from './db.js'
 import { runClaude } from './claude.js'
 import { learnerContext } from './learner.js'
+import { saveImages } from './images.js'
 
 const promptsDir = join(dirname(fileURLToPath(import.meta.url)), 'prompts')
 // Read on every reply, so edits to the prompt apply without a restart.
 // The learner's profile and recent mistakes are added each time, so every reply is pitched at their level.
 const tutorPrompt = () => `${readFileSync(join(promptsDir, 'tutor.md'), 'utf8')}\n\n${learnerContext()}\n`
 
-const toMessage = (m) => ({ id: m.id, role: m.role, content: m.content, tools: m.tools ? JSON.parse(m.tools) : [], error: m.error, createdAt: m.created_at })
+const toMessage = (m) => ({
+  id: m.id,
+  role: m.role,
+  content: m.content,
+  tools: m.tools ? JSON.parse(m.tools) : [],
+  images: m.images ? JSON.parse(m.images) : [],
+  error: m.error,
+  createdAt: m.created_at,
+})
 
-export const listChats = () => db.prepare('SELECT id, title, updated_at AS updatedAt FROM chats WHERE test_id IS NULL ORDER BY updated_at DESC, id DESC').all()
+// running: a reply is being written in it right now (maybe started from the other device, or before the window was reopened).
+export const listChats = () =>
+  db
+    .prepare('SELECT id, title, updated_at AS updatedAt FROM chats WHERE test_id IS NULL ORDER BY updated_at DESC, id DESC')
+    .all()
+    .map((c) => ({ ...c, running: running.has(c.id) }))
 
 export function createChat() {
   const { lastInsertRowid } = db.prepare('INSERT INTO chats DEFAULT VALUES').run()
@@ -27,17 +41,20 @@ export const renameChat = (id, title) => db.prepare('UPDATE chats SET title = ? 
 export const deleteChat = (id) => db.prepare('DELETE FROM chats WHERE id = ?').run(id)
 export const listMessages = (chatId) => db.prepare('SELECT * FROM messages WHERE chat_id = ? ORDER BY id').all(chatId).map(toMessage)
 
-function addMessage(chatId, role, content, { tools = null, error = null } = {}) {
+function addMessage(chatId, role, content, { tools = null, error = null, images = null } = {}) {
   const { lastInsertRowid } = db
-    .prepare('INSERT INTO messages (chat_id, role, content, tools, error) VALUES (?, ?, ?, ?, ?)')
-    .run(chatId, role, content, tools ? JSON.stringify(tools) : null, error)
+    .prepare('INSERT INTO messages (chat_id, role, content, tools, error, images) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(chatId, role, content, tools ? JSON.stringify(tools) : null, error, images?.length ? JSON.stringify(images) : null)
   db.prepare('UPDATE chats SET updated_at = unixepoch() WHERE id = ?').run(chatId)
   return toMessage(db.prepare('SELECT * FROM messages WHERE id = ?').get(lastInsertRowid))
 }
 
 /** The earlier conversation as plain text, for starting a fresh Claude Code session that still knows what was said. */
 function transcript(messages) {
-  const lines = messages.filter((m) => !m.error && m.content).map((m) => `${m.role === 'user' ? 'Learner' : 'Tutor'}: ${m.content}`)
+  // Pictures can't be replayed as text: they are mentioned instead.
+  const lines = messages
+    .filter((m) => !m.error && (m.content || m.images.length))
+    .map((m) => `${m.role === 'user' ? 'Learner' : 'Tutor'}: ${m.images.length ? `[sent ${m.images.length} picture(s), no longer visible] ` : ''}${m.content}`)
   if (!lines.length) return ''
   return `(Our conversation so far, for context:)\n\n${lines.join('\n\n')}\n\n(The learner's new message:)\n\n`
 }
@@ -51,7 +68,8 @@ export const activeReplies = () => running.size
  * { type: 'tool', name, input }, and finally { type: 'done', message } or { type: 'error', message }.
  */
 // context: text Claude gets before the message (e.g. which exercise question the learner is on); it is not stored or shown.
-export async function sendMessage(chatId, content, emit, signal, context = '') {
+// images: pictures sent with the message ([{ type, data (base64) }]), stored and shown with it.
+export async function sendMessage(chatId, content, emit, signal, context = '', images = []) {
   const chat = getChat(chatId)
   if (!chat) throw new Error('No such chat.')
   if (running.has(chatId)) throw new Error('The tutor is still answering in this chat.')
@@ -60,7 +78,15 @@ export async function sendMessage(chatId, content, emit, signal, context = '') {
   running.set(chatId, controller)
 
   const earlier = listMessages(chatId)
-  const userMessage = addMessage(chatId, 'user', content)
+  let pictures
+  try {
+    pictures = saveImages(images)
+  } catch (err) {
+    running.delete(chatId)
+    throw err
+  }
+  if (!content && pictures.length) content = pictures.length === 1 ? '(a picture)' : `(${pictures.length} pictures)`
+  const userMessage = addMessage(chatId, 'user', content, { images: pictures.map((p) => p.file) })
   emit({ type: 'user', message: userMessage })
   if (chat.title === 'New chat') {
     const title = content.replace(/\s+/g, ' ').trim().slice(0, 50)
@@ -72,11 +98,11 @@ export async function sendMessage(chatId, content, emit, signal, context = '') {
   const tools = []
   const onEvent = (ev) => {
     if (ev.type === 'text') streamed += ev.text
-    if (ev.type === 'tool') tools.push({ name: ev.name, input: ev.input })
+    if (ev.type === 'tool') tools.push({ name: ev.name, input: ev.input, at: ev.at })
     emit(ev)
   }
   const attempt = (sessionId, resume, prompt) =>
-    runClaude({ system: tutorPrompt(), prompt, sessionId, resume, chatId, onEvent, signal: controller.signal })
+    runClaude({ system: tutorPrompt(), prompt, sessionId, resume, chatId, onEvent, signal: controller.signal, images: pictures.map(({ mediaType, data }) => ({ mediaType, data })) })
 
   try {
     let result
@@ -96,7 +122,8 @@ export async function sendMessage(chatId, content, emit, signal, context = '') {
     const message = addMessage(chatId, 'assistant', result.text, { tools: result.tools })
     emit({ type: 'done', message })
   } catch (err) {
-    const message = addMessage(chatId, 'assistant', streamed.trim(), { tools, error: err.message })
+    const lead = streamed.length - streamed.trimStart().length
+    const message = addMessage(chatId, 'assistant', streamed.trim(), { tools: tools.map((t) => ({ ...t, at: Math.max(0, (t.at ?? 0) - lead) })), error: err.message })
     emit({ type: 'error', message })
   } finally {
     running.delete(chatId)

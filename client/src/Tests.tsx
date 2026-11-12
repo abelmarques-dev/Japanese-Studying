@@ -52,6 +52,22 @@ export function TestsPage({ kind, active, onSeen }: { kind: Kind; active: boolea
   }, [active, list])
 
   const word = kind === 'test' ? 'test' : 'exercise'
+  const items = (
+    <>
+      {list.map((t) => (
+        <li key={t.id} className={t.id === openId ? 'active' : ''} onClick={() => setOpenId(t.id)}>
+          <span className="title">
+            {(t.isNew || t.newResult) && <span className="new-dot" title={t.isNew ? 'New' : 'Newly corrected'} />}
+            {t.title}
+          </span>
+          <span className="meta">
+            <span className={`status ${t.status}`}>{t.score ? `${t.score.total} / ${t.score.max}` : kind === 'exercise' ? '' : STATUS_LABEL[t.status]}</span>
+            <span>{day(t.createdAt)}</span>
+          </span>
+        </li>
+      ))}
+    </>
+  )
   return (
     <div className="tests-page">
       <aside className="test-list">
@@ -63,18 +79,7 @@ export function TestsPage({ kind, active, onSeen }: { kind: Kind; active: boolea
           </p>
         )}
         <ul>
-          {list.map((t) => (
-            <li key={t.id} className={t.id === openId ? 'active' : ''} onClick={() => setOpenId(t.id)}>
-              <span className="title">
-                {(t.isNew || t.newResult) && <span className="new-dot" title={t.isNew ? 'New' : 'Newly corrected'} />}
-                {t.title}
-              </span>
-              <span className="meta">
-                <span className={`status ${t.status}`}>{t.score ? `${t.score.total} / ${t.score.max}` : kind === 'exercise' ? '' : STATUS_LABEL[t.status]}</span>
-                <span>{day(t.createdAt)}</span>
-              </span>
-            </li>
-          ))}
+          {items}
         </ul>
       </aside>
       {openId != null ? (
@@ -88,7 +93,15 @@ export function TestsPage({ kind, active, onSeen }: { kind: Kind; active: boolea
           }}
         />
       ) : (
-        <div className="test-empty muted">{list.length ? `Pick a ${word}.` : ''}</div>
+        <div className="test-empty muted">
+          <span className="desktop-only">{list.length ? `Pick a ${word}.` : ''}</span>
+          {/* On a phone the side list is tucked behind ☰: with nothing open, the list is shown here instead. */}
+          <div className="phone-only inline-list">
+            <h3>{kind === 'test' ? 'Tests 試験' : 'Practice 練習'}</h3>
+            {list.length === 0 && <p className="muted small">No {word}s yet. Ask the tutor to make one.</p>}
+            <ul>{items}</ul>
+          </div>
+        </div>
       )}
     </div>
   )

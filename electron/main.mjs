@@ -1,5 +1,7 @@
 import { app, BrowserWindow, Menu, session, shell } from 'electron'
 import { spawn } from 'node:child_process'
+import { readdirSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -9,10 +11,54 @@ const ICON = join(root, 'electron', 'icon', 'icon.png')
 const PORT = 47621
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
+// Started from its shortcut, the app's current folder is the release folder, and every program it starts (Anki, Claude Code…) would
+// inherit it and keep that folder in use, so it can't be replaced by a rebuild ("EBUSY … rmdir"). Work from the home folder instead.
+try {
+  process.chdir(homedir())
+} catch {
+  // stays where it is
+}
+
 // Its own taskbar identity, so Windows never groups or pins it together with the other Electron apps (e.g. the Chatroom).
-if (process.platform === 'win32') app.setAppUserModelId('com.abel.japanese-studying')
+const APP_ID = 'com.abel.japanese-studying'
+if (process.platform === 'win32') app.setAppUserModelId(APP_ID)
+
+/**
+ * Windows puts a window on the same taskbar button as a pinned shortcut only when both carry the same app ID. A shortcut made by
+ * hand (or pinned from one) has none, so clicking the pin opened a second button. Each start, every shortcut to this app on the
+ * desktop, the taskbar and the Start menu gets the app's ID.
+ */
+function fixShortcuts() {
+  if (process.platform !== 'win32' || !app.isPackaged) return
+  const exe = process.execPath.toLowerCase()
+  const appData = app.getPath('appData')
+  const places = [
+    app.getPath('desktop'),
+    join(appData, 'Microsoft', 'Internet Explorer', 'Quick Launch', 'User Pinned', 'TaskBar'),
+    join(appData, 'Microsoft', 'Windows', 'Start Menu', 'Programs'),
+  ]
+  for (const dir of places) {
+    let names = []
+    try {
+      names = readdirSync(dir).filter((n) => n.toLowerCase().endsWith('.lnk'))
+    } catch {
+      continue
+    }
+    for (const name of names) {
+      const path = join(dir, name)
+      try {
+        const link = shell.readShortcutLink(path)
+        if (link.target?.toLowerCase() === exe && link.appUserModelId !== APP_ID) shell.writeShortcutLink(path, 'update', { appUserModelId: APP_ID })
+      } catch {
+        // not a readable shortcut
+      }
+    }
+  }
+}
 
 let url
+// How many Claude jobs (replies, test corrections) are running in this app's server; set once the server is loaded.
+let busyNow = () => 0
 // File › Quit completely: no background server afterwards (see the will-quit handler).
 let quitCompletely = false
 
@@ -121,6 +167,22 @@ if (!app.requestSingleInstanceLock()) {
 } else {
   app.on('second-instance', () => url && openWindow())
   app.on('window-all-closed', () => app.quit())
+  // Closing the window (or quitting) while Claude is writing a reply or correcting a test: the app keeps running without a window
+  // until that is finished and saved, then quits (and, with "Keep running for the phone" on, the background server takes over).
+  // Opening the app again meanwhile just shows a window again.
+  let finished = false
+  app.on('before-quit', (e) => {
+    if (finished || busyNow() === 0) return
+    e.preventDefault()
+    for (const w of BrowserWindow.getAllWindows()) w.destroy()
+    const wait = setInterval(() => {
+      if (BrowserWindow.getAllWindows().length) return clearInterval(wait) // opened again: no longer quitting
+      if (busyNow() > 0) return
+      clearInterval(wait)
+      finished = true
+      app.quit()
+    }, 1000)
+  })
   // Not a top-level await: Electron won't emit 'ready' until this module finishes loading.
   app.whenReady().then(async () => {
     // Must be set before the server module is imported: it reads these at load time.
@@ -137,6 +199,9 @@ if (!app.requestSingleInstanceLock()) {
     await takeOverFromBackground()
     const { port } = await import('../server/src/index.js')
     url = `http://127.0.0.1:${port}/`
+    const { activeReplies } = await import('../server/src/chat.js')
+    const { gradingCount } = await import('../server/src/tests.js')
+    busyNow = () => activeReplies() + gradingCount()
     // With "Keep running for the phone" on (Settings › Phone access), closing the window leaves the server running in the background.
     const { keepRunning } = await import('../server/src/remote.js')
     app.on('will-quit', () => {
@@ -144,5 +209,6 @@ if (!app.requestSingleInstanceLock()) {
     })
     buildMenu()
     openWindow()
+    fixShortcuts()
   })
 }

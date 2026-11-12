@@ -1,0 +1,10 @@
+{
+  // The packaged app (release/) and build leftovers are rebuilt by npm run package, which must be able to delete them. VS Code's file
+  // watcher holds every watched folder open, which blocks that ("EBUSY: resource busy or locked, rmdir"), so they are not watched.
+  "files.watcherExclude": {
+    "**/release/**": true,
+    "**/.stage/**": true,
+    "**/node_modules/**": true,
+    "**/dist/**": true
+  }
+}
