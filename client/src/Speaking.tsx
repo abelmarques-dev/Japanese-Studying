@@ -15,6 +15,9 @@ async function post<T>(path: string, body: unknown): Promise<T> {
   return data
 }
 
+/** What was said in a recording (Japanese speech recognition). */
+export const transcribe = (audio: string) => post<{ text: string }>('/api/speech/transcribe', { audio })
+
 /** A record button: click to start, click again to stop. Hands the WAV (base64) to onDone. */
 export function MicButton({ onDone, label = '🎤', busyLabel }: { onDone: (audio: string) => Promise<void>; label?: string; busyLabel?: string }) {
   const [state, setState] = useState<'idle' | 'recording' | 'working'>('idle')

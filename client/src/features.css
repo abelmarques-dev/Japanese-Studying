@@ -954,3 +954,45 @@ button.link-button {
 button.link-button:hover {
   text-decoration: underline;
 }
+
+/* The answers' save state keeps one width ("Typing…" and "Answers saved" differ), so the title and description beside it don't re-wrap. */
+.save-state {
+  display: inline-block;
+  width: 7.5em;
+  text-align: right;
+}
+
+/* The 🎤 beside 📎 in the message box */
+.composer .attach.voice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 42px;
+  min-width: 42px;
+}
+.composer .attach.voice .mic {
+  font-size: 18px;
+  padding: 4px 6px;
+  color: var(--text);
+}
+.composer .attach.voice .mic.recording {
+  font-size: 13px;
+}
+.composer .mic-wrap .clip-error {
+  position: absolute;
+  bottom: 46px;
+  left: 0;
+  white-space: nowrap;
+  background: var(--panel);
+  padding: 2px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--bad);
+}
+
+/* Renaming a chat in place */
+.chat-list input.rename {
+  flex: 1;
+  min-width: 0;
+  padding: 2px 6px;
+  font-size: 14px;
+}

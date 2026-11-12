@@ -93,7 +93,10 @@ export function App({ remote = false }: { remote?: boolean }) {
       className={`app ${lists ? "lists-open" : ""}`}
       onClickCapture={(e) => {
         // Picking something in a drawer list closes the drawer.
-        if (lists && (e.target as HTMLElement).closest(".chat-list li, .test-list li, .books li, .chapters li, .chat-list .primary")) setTimeout(() => setLists(false), 0)
+        // (Not the buttons and fields inside a row, like rename ✎ and delete ×: those act on the row and keep the drawer open.)
+        const target = e.target as HTMLElement
+        const inRow = target.closest('.chat-list li, .test-list li, .books li, .chapters li') && !target.closest('li button, li input')
+        if (lists && (inRow || target.closest('.chat-list .primary'))) setTimeout(() => setLists(false), 0)
       }}
     >
       <nav className="rail">

@@ -4,6 +4,7 @@ import { Markdown, stripFurigana } from './Markdown'
 import { ProposalCard } from './ProposalCard'
 import { picturesIn, toPicture } from './pictures'
 import { useAutoGrow } from './autogrow'
+import { MicButton, transcribe } from './Speaking'
 import type { Picture } from './api'
 
 const TOOL_LABELS: Record<string, (input: Record<string, unknown>) => string> = {
@@ -266,10 +267,19 @@ export function Tutor({ active, onPendingChange, onBusy }: { active: boolean; on
     loadChats()
   }
 
-  async function renameChat(chat: Chat) {
-    const title = prompt('Rename chat', chat.title)
-    if (!title?.trim()) return
-    await api.renameChat(chat.id, title.trim())
+  // Renaming happens in place (the title becomes a text field): the app's window has no prompt() dialog.
+  const [renaming, setRenaming] = useState<{ id: number; title: string } | null>(null)
+  async function finishRename(save: boolean) {
+    const r = renaming
+    setRenaming(null)
+    const chat = chats.find((c) => c.id === r?.id)
+    if (!r || !save || !chat || !r.title.trim() || r.title.trim() === chat.title) return
+    setChats((all) => all.map((c) => (c.id === r.id ? { ...c, title: r.title.trim() } : c)))
+    try {
+      await api.renameChat(r.id, r.title.trim())
+    } catch (e) {
+      setError((e as Error).message)
+    }
     loadChats()
   }
 
@@ -367,11 +377,27 @@ export function Tutor({ active, onPendingChange, onBusy }: { active: boolean; on
         <ul>
           {chats.map((c) => (
             <li key={c.id} className={c.id === current ? 'active' : ''} onClick={() => !busy && setCurrent(c.id)}>
-              <span className="title" title={c.title}>
-                {c.title}
-              </span>
+              {renaming?.id === c.id ? (
+                <input
+                  className="rename"
+                  autoFocus
+                  value={renaming.title}
+                  onClick={(e) => e.stopPropagation()}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setRenaming({ id: c.id, title: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) finishRename(true)
+                    if (e.key === 'Escape') finishRename(false)
+                  }}
+                  onBlur={() => finishRename(true)}
+                />
+              ) : (
+                <span className="title" title={c.title}>
+                  {c.title}
+                </span>
+              )}
               <span className="actions">
-                <button title="Rename" onClick={(e) => (e.stopPropagation(), renameChat(c))}>
+                <button title="Rename" onClick={(e) => (e.stopPropagation(), setRenaming({ id: c.id, title: c.title }))}>
                   ✎
                 </button>
                 <button title="Delete" onClick={(e) => (e.stopPropagation(), removeChat(c.id))}>
@@ -499,6 +525,18 @@ export function Tutor({ active, onPendingChange, onBusy }: { active: boolean; on
           <button type="button" className="attach" title="Add pictures (or paste them with Ctrl+V, or drop them here)" onClick={() => picker.current?.click()}>
             📎
           </button>
+          {/* Speak instead of typing: what was said is written into the box as 🎤「…」, to check (and fix) before sending. */}
+          <span className="attach voice" title="Speak (Japanese): press, talk, press again. What you said appears in the box to check before sending.">
+            <MicButton
+              busyLabel="…"
+              onDone={async (audio) => {
+                const { text } = await transcribe(audio)
+                if (!text.trim()) throw new Error('Nothing was heard.')
+                setDraft((draft ? `${draft.trimEnd()} ` : '') + `🎤「${text.trim()}」`)
+                input.current?.focus()
+              }}
+            />
+          </span>
           <input
             ref={picker}
             type="file"

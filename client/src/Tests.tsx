@@ -221,7 +221,7 @@ function TestView({ id, onChange, onDeleted }: { id: number; onChange: () => voi
           <div className="test-head-side">
             {test.content.jlpt && <span className="jlpt">JLPT {test.content.jlpt}</span>}
             {isTest && <span className={`status ${test.status}`}>{STATUS_LABEL[test.status]}</span>}
-            {!locked && <span className="muted small">{saved === 'saved' ? 'Answers saved' : saved === 'saving' ? 'Saving…' : 'Typing…'}</span>}
+            {!locked && <span className="muted small save-state">{saved === 'saved' ? 'Answers saved' : saved === 'saving' ? 'Saving…' : 'Typing…'}</span>}
             <button
               className="ghost"
               title="Delete"

@@ -404,10 +404,18 @@ ruby {
   ruby-position: over;
   ruby-align: center;
 }
+/* Readable furigana: 70% of the text size and nearly as bright (smaller and grey was hard to read). */
 rt {
-  font-size: 0.5em;
-  letter-spacing: -0.02em;
-  color: var(--muted);
+  font-size: 0.7em;
+  line-height: 1.1;
+  color: #c4c8d2;
+}
+/* Room above a line that carries readings, so they don't touch the line before. */
+.markdown p:has(ruby),
+.markdown li:has(ruby),
+.markdown td:has(ruby),
+.reader article p:has(ruby) {
+  line-height: 2.1;
 }
 .hide-furigana .messages rt {
   visibility: hidden;
