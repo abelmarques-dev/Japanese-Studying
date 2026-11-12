@@ -217,9 +217,6 @@
     padding-left: 12px;
     padding-right: 12px;
   }
-  .composer textarea {
-    min-height: 44px;
-  }
   .composer button {
     min-width: 64px;
   }

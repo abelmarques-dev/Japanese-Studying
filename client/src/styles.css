@@ -332,9 +332,15 @@ main.hidden {
   padding: 12px max(16px, calc((100% - 820px) / 2)) 16px;
   border-top: 1px solid var(--line);
 }
-.composer textarea {
+/* One line tall when empty (the height follows the text: see autogrow.ts), level with the buttons beside it. */
+.composer textarea,
+.ask-input textarea {
   flex: 1;
   resize: none;
+  line-height: 1.5;
+  padding: 9px 12px;
+  min-height: 42px;
+  overflow-y: hidden;
 }
 .composer button {
   height: 42px;

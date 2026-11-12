@@ -511,10 +511,7 @@ button.ghost {
   padding: 10px;
   border-top: 1px solid var(--line);
 }
-.ask-input textarea {
-  flex: 1;
-  resize: none;
-}
+
 
 /* A dialogue clip: the whole conversation, one line per turn, beside its player. */
 .dialogue-clip {

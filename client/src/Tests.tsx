@@ -3,6 +3,7 @@ import { api, sendMessage, testsApi, type Grade, type Kind, type Message, type Q
 import { AudioClip } from './AudioClip'
 import { Markdown } from './Markdown'
 import { SpokenAnswer } from './Speaking'
+import { useAutoGrow } from './autogrow'
 
 const SECTION_LABEL: Record<string, string> = {
   reading: 'Reading 読解',
@@ -474,6 +475,7 @@ function AskPanel({ testId, question, questionNumber, onClose }: { testId: numbe
   const [error, setError] = useState<string | null>(null)
   const bottom = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  useAutoGrow(input, draft, 160)
 
   useEffect(() => {
     testsApi
@@ -540,7 +542,7 @@ function AskPanel({ testId, question, questionNumber, onClose }: { testId: numbe
       <div className="ask-input">
         <textarea
           ref={input}
-          rows={2}
+          rows={1}
           value={draft}
           placeholder={questionNumber ? `Ask about question ${questionNumber}…` : 'Ask anything…'}
           onChange={(e) => setDraft(e.target.value)}

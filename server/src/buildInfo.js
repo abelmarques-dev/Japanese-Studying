@@ -63,6 +63,9 @@ export function appOutdated() {
  */
 export function rebuildAndRestart() {
   if (!info) throw new Error('Only the packaged app can rebuild itself.')
+  // The background server may be running in Windows' hidden session (the boot task): reopening the app from there gives a window
+  // nobody can see, which then holds the app's port. Rebuild from the window, or with npm run package (it handles this server).
+  if (process.env.JPSTUDY_MODE !== 'desktop') throw new Error("Open the app's window on the computer to rebuild it.")
   if (process.platform !== 'win32') throw new Error('Rebuild and restart works on the Windows computer only: build there with npm run package:linux and copy the new folder over.')
   const script = join(info.source, 'scripts', 'rebuild-and-restart.mjs')
   if (!existsSync(script)) throw new Error(`The rebuild script was not found in ${info.source}.`)

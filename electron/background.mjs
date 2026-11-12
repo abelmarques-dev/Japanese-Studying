@@ -1,12 +1,27 @@
 // The app's server without its window, for the phone (see server/src/remote.js). Runs with the app's own program in "Node" mode
 // (ELECTRON_RUN_AS_NODE=1): background.cmd at boot (the Windows task made in Settings › Phone access), or main.mjs when the window
 // closes. Uses the same data as the window; the window, when it opens, asks this server to hand over.
-import { createWriteStream, mkdirSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { createWriteStream, existsSync, mkdirSync } from 'node:fs'
+import { homedir, userInfo } from 'node:os'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
+
+// Started by the Windows task at boot, before anyone signs in, Windows hasn't loaded the learner's profile: "home" is then
+// C:\Users\Default (or the system profile), with an empty data folder and no Claude Code login. Point everything back at the real
+// profile, found from the account name: data, Claude Code's login (~/.claude) and its program (~/.vscode/extensions) live there.
+if (process.platform === 'win32') {
+  const home = homedir()
+  const profile = join(process.env.SystemDrive ?? 'C:', '\\Users', userInfo().username)
+  const wrong = /[\\/](default|default user|systemprofile|public)$/i.test(home.replace(/[\\/]+$/, '')) || !existsSync(join(home, 'AppData', 'Roaming'))
+  if (wrong && existsSync(profile)) {
+    process.env.USERPROFILE = profile
+    process.env.HOME = profile
+    process.env.APPDATA = join(profile, 'AppData', 'Roaming')
+    process.env.LOCALAPPDATA = join(profile, 'AppData', 'Local')
+  }
+}
 // Not the release folder as the current folder: programs started from here (Anki…) would keep it in use and block rebuilds.
 process.chdir(homedir())
 // Where Electron keeps the app's things (app.getPath('userData')), worked out by hand: Electron is not loaded in this mode.

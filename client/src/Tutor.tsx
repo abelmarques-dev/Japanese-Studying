@@ -3,6 +3,7 @@ import { api, ankiApi, sendMessage, type Chat, type Message, type Proposal, type
 import { Markdown, stripFurigana } from './Markdown'
 import { ProposalCard } from './ProposalCard'
 import { picturesIn, toPicture } from './pictures'
+import { useAutoGrow } from './autogrow'
 import type { Picture } from './api'
 
 const TOOL_LABELS: Record<string, (input: Record<string, unknown>) => string> = {
@@ -152,6 +153,7 @@ export function Tutor({ active, onPendingChange, onBusy }: { active: boolean; on
   const [furigana, setFurigana] = useState(() => localStorage.getItem('furigana') !== 'off')
   const bottom = useRef<HTMLDivElement>(null)
   const input = useRef<HTMLTextAreaElement>(null)
+  useAutoGrow(input, draft)
   // The chat a reply is streaming into: its messages live in state, so switching to it must not reload them over the stream.
   const streaming = useRef<number | null>(null)
   // What the tutor is doing right now (for the working indicator).
@@ -511,7 +513,8 @@ export function Tutor({ active, onPendingChange, onBusy }: { active: boolean; on
           <textarea
             ref={input}
             value={draft}
-            placeholder="Ask anything, or write in Japanese for corrections… Paste screenshots with Ctrl+V. (Enter to send, Shift+Enter for a new line)"
+            placeholder="Message 先生…"
+            title="Ask anything, or write Japanese to have it corrected. Enter sends, Shift+Enter starts a new line, Ctrl+V adds screenshots."
             onPaste={(e) => {
               const files = picturesIn(e.clipboardData?.items)
               if (files.length) {
@@ -527,7 +530,7 @@ export function Tutor({ active, onPendingChange, onBusy }: { active: boolean; on
                 send()
               }
             }}
-            rows={3}
+            rows={1}
           />
           {busy && current != null ? (
             <button type="button" onClick={() => api.stop(current)}>
