@@ -141,6 +141,8 @@ if (!hasColumn('chats', 'test_id')) db.exec('ALTER TABLE chats ADD COLUMN test_i
 if (!hasColumn('tests', 'started_at')) db.exec('ALTER TABLE tests ADD COLUMN started_at INTEGER')
 // Pictures sent with a message (file names in data/images), as JSON.
 if (!hasColumn('messages', 'images')) db.exec('ALTER TABLE messages ADD COLUMN images TEXT')
+// Which other app started the chat (e.g. 'Japan Guide', see POST /api/integration/request); NULL for chats started here.
+if (!hasColumn('chats', 'origin')) db.exec('ALTER TABLE chats ADD COLUMN origin TEXT')
 
 export function getSetting(key, fallback = null) {
   const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key)

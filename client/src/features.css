@@ -990,6 +990,19 @@ button.link-button:hover {
 }
 
 /* Renaming a chat in place */
+/* A chat another app asked for (Japan Guide): a small tag before its title. */
+.chat-list .title .origin {
+  display: inline-block;
+  margin-right: 6px;
+  padding: 0 6px;
+  border-radius: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 16px;
+  vertical-align: 1px;
+}
 .chat-list input.rename {
   flex: 1;
   min-width: 0;

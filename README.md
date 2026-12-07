@@ -112,6 +112,26 @@ Adapted from the Chatroom app. The phone uses this same server on the computer. 
 ## Claude plan usage
 Each Claude Code request reports the subscription's 5-hour session and weekly usage (`rate_limit_event`: utilization and reset time). The app keeps the latest numbers in `claude.limits` and shows them as two bars in the side rail, with details in Settings. **Check now** refreshes them with a one-word request to the smallest model.
 
+## Used by Japan Guide
+Japan Guide (`E:\Programming\Japan Guide`) calls this server on `http://127.0.0.1:47621` from the same computer. Its requests carry
+no forwarding headers, so they don't need the phone password. **Keep these working, or tell Japan Guide when one changes:**
+- `GET /api/app/identity` → `{ app: 'japanese-studying', mode, pid }`
+- Read-only: `GET /api/learner/profile`, `GET /api/progress`, `GET /api/learner/mistakes?status=open`, `GET /api/tests?kind=test|exercise`
+- **Handing the tutor a request (preferred):** `POST /api/integration/request { from: 'Japan Guide', title?, message, chatId? }`
+  → `{ chatId }` right away, and the reply is written in the background. The chat is titled "Japan Guide: …", stores `origin`,
+  and shows a tag in the Tutor's list. Claude is told (not shown) that the message came from Japan Guide. Pass `chatId` to continue
+  one of Japan Guide's own chats. Errors: 400 (missing from/message), 404 (not a chat from that app), 409 (still answering),
+  403 from the phone. To follow the reply, poll `GET /api/chats` (`running`, `origin`) and `GET /api/chats/:id/messages`.
+- Asking the tutor the plain way, as the window does: `POST /api/chats` → `PATCH /api/chats/:id { title: 'Japan Guide: …' }` → `POST /api/chats/:id/messages { content }`.
+  The reply comes back as SSE `data:` lines, as JSON objects with these `type`s: `user`, `text` `{ text }`, `tool` `{ name, input, at }`, then `done` or
+  `error` `{ message }`. A chat that is already answering refuses a second message (sent as an `error` event). The reply goes on
+  if the connection drops, and the app waits for it before quitting.
+- `POST /api/tts { text, voice }` → `{ url }`, then `GET /api/audio/<file>`. Clips are cached by content, so repeating a phrase costs
+  nothing. Formal voices (Azure) are the right choice here. Casual voices use the learner's paid ElevenLabs characters.
+
+When the server isn't answering, Japan Guide starts `release\Japanese Studying-win32-x64\Japanese Studying.exe`. It never touches
+the data folder.
+
 ## Where data lives
 - Desktop app: `%APPDATA%\japanese-studying\data` (`study.db`, `library/` with the original files, `backups/anki/`, `audio/` clips)
 - `npm run dev`: `server/data`

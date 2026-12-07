@@ -27,14 +27,21 @@ const toMessage = (m) => ({
 // running: a reply is being written in it right now (maybe started from the other device, or before the window was reopened).
 export const listChats = () =>
   db
-    .prepare('SELECT id, title, updated_at AS updatedAt FROM chats WHERE test_id IS NULL ORDER BY updated_at DESC, id DESC')
+    .prepare('SELECT id, title, origin, updated_at AS updatedAt FROM chats WHERE test_id IS NULL ORDER BY updated_at DESC, id DESC')
     .all()
     .map((c) => ({ ...c, running: running.has(c.id) }))
 
-export function createChat() {
-  const { lastInsertRowid } = db.prepare('INSERT INTO chats DEFAULT VALUES').run()
-  return db.prepare('SELECT id, title, updated_at AS updatedAt FROM chats WHERE id = ?').get(lastInsertRowid)
+// origin: the other app that asked for this chat (shown as a tag in the chat list), or null.
+export function createChat({ title = null, origin = null } = {}) {
+  const { lastInsertRowid } = db.prepare("INSERT INTO chats (title, origin) VALUES (COALESCE(?, 'New chat'), ?)").run(title, origin)
+  return db.prepare('SELECT id, title, origin, updated_at AS updatedAt FROM chats WHERE id = ?').get(lastInsertRowid)
 }
+
+/** What Claude is told (not stored or shown) when another of the learner's apps sends a message on their behalf. */
+export const originContext = (origin) =>
+  `[This message was sent from ${origin}, another of the learner's own apps, on their behalf. The learner reads your reply later ` +
+  `in this app's Tutor tab. ${origin === 'Japan Guide' ? "Japan Guide helps them prepare to live in Japan (daily life, culture, paperwork), so tie practice to those situations. " : ''}` +
+  `Anki changes still go through anki_propose_changes and the learner's approval in this app.]`
 
 export const getChat = (id) => db.prepare('SELECT * FROM chats WHERE id = ?').get(id)
 export const renameChat = (id, title) => db.prepare('UPDATE chats SET title = ? WHERE id = ?').run(String(title).slice(0, 100), id)

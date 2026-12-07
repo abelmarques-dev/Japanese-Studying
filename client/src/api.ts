@@ -1,6 +1,7 @@
 // Talking to the app's server.
 
-export type Chat = { id: number; title: string; updatedAt: number; running?: boolean }
+// origin: the other app that asked for this chat (e.g. 'Japan Guide'), shown as a tag.
+export type Chat = { id: number; title: string; updatedAt: number; running?: boolean; origin?: string | null }
 // at: where in the reply's text it was used (older replies have none: their tools are shown above the text).
 export type ToolCall = { name: string; input: Record<string, unknown>; at?: number }
 export type Message = { id?: number; role: 'user' | 'assistant'; content: string; tools: ToolCall[]; images?: string[]; error: string | null; createdAt?: number }

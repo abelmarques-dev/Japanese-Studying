@@ -7,6 +7,7 @@ const SECTIONS: { title: string; items: [string, string][] }[] = [
       ['Chat', 'Ask anything about Japanese, or write Japanese to get it corrected. Example: “Check my sentence: きのう図書館に勉強しました。”'],
       ['+ New chat', 'Starts a fresh conversation. The tutor still knows your profile and recent mistakes (see Progress).'],
       ['✎ / × beside a chat', 'Rename or delete that chat.'],
+      ['Japan Guide tag', 'A chat Japan Guide asked the tutor for (e.g. practice for a situation you read about there). It works like any other chat: reply in it here. Anki changes from it still wait for your approval.'],
       ['振仮名', 'Shows or hides the readings above kanji. When hidden, hover a word to see its reading.'],
       ['▶ clips in replies', 'Play the Japanese. ↺ restarts, 1× / 0.75× slows it down. “Show text” reveals listening practice. Dialogue clips play the whole conversation.'],
       ['🎤 on a clip', 'Shadowing: press it, repeat the sentence, press again. You see how each word was heard (green clear, yellow so-so, red needs work) and overall scores. The scores are a rough guide. “Ask the tutor about it” sends them to the tutor for advice.'],

@@ -107,6 +107,7 @@ const LOCAL_ONLY = [
   /^\/api\/tools(\/|$)/, // Claude Code's own tool calls
   /^\/api\/settings\/azure$/, // voice keys
   /^\/api\/app\/rebuild$/,
+  /^\/api\/integration\//, // other apps on this computer (Japan Guide)
   /^\/api\/debug\/(open|backup|audio)$/,
   /^\/api\/anki\/launch$/, // opens a window on the computer
   /^\/api\/remote\/(password|keep-running|tailscale\/serve|devices\/forget)$/,

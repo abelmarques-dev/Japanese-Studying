@@ -8,7 +8,7 @@ import { dataDir, db } from './db.js'
 import { backupNow, listBackups, startBackups } from './backup.js'
 import { appOutdated, builtAt, rebuildAndRestart } from './buildInfo.js'
 import { MODEL, findClaudeCode, setApiBase } from './claude.js'
-import { activeReplies, createChat, deleteChat, getChat, listChats, listMessages, renameChat, sendMessage, stopReply } from './chat.js'
+import { activeReplies, createChat, deleteChat, getChat, listChats, listMessages, originContext, renameChat, sendMessage, stopReply } from './chat.js'
 import { registerRemoteRoutes } from './remote.js'
 import { SUPPORTED, deleteBook, importBook, libraryDir, listBooks, listChapters, readChapter, searchBooks } from './library.js'
 import { callTool, toolList } from './tools/index.js'
@@ -42,6 +42,28 @@ app.get('/api/health', async () => ({ ok: true, model: MODEL, claudeCode: findCl
 // ---------- Chats ----------
 app.get('/api/chats', async () => listChats())
 app.post('/api/chats', async () => createChat())
+
+// Another of the learner's apps on this computer (Japan Guide) hands the tutor a request. The reply is written in the background and
+// saved like any other (the chat shows in the Tutor with a tag naming the app); poll GET /api/chats (`running`) or
+// GET /api/chats/:id/messages for it. `chatId` continues an earlier chat from the same app. Refused from the phone (remote.js).
+app.post('/api/integration/request', async (req, reply) => {
+  const b = req.body ?? {}
+  const from = String(b.from ?? '').trim().slice(0, 40)
+  const message = String(b.message ?? '').trim()
+  if (!from || !message) return reply.code(400).send({ error: 'Both `from` (the app’s name) and `message` are needed.' })
+  let chat
+  if (b.chatId != null) {
+    chat = getChat(Number(b.chatId))
+    if (!chat || chat.origin !== from) return reply.code(404).send({ error: `No chat ${b.chatId} from ${from}.` })
+    if (listChats().find((c) => c.id === chat.id)?.running) return reply.code(409).send({ error: 'The tutor is still answering in this chat.' })
+  } else {
+    const title = String(b.title ?? '').trim().slice(0, 90) || message.replace(/\s+/g, ' ').slice(0, 50)
+    chat = createChat({ title: title.startsWith(`${from}:`) ? title : `${from}: ${title}`, origin: from })
+  }
+  // Not awaited: the reply goes on by itself (and the app waits for it before quitting, like any reply).
+  sendMessage(chat.id, message, () => {}, undefined, originContext(from)).catch((err) => app.log.error(err))
+  return { chatId: chat.id }
+})
 app.patch('/api/chats/:id', async (req, reply) => {
   if (!getChat(id(req))) return notFound(reply)
   renameChat(id(req), req.body?.title ?? 'Chat')

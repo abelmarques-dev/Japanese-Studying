@@ -392,8 +392,9 @@ export function Tutor({ active, onPendingChange, onBusy }: { active: boolean; on
                   onBlur={() => finishRename(true)}
                 />
               ) : (
-                <span className="title" title={c.title}>
-                  {c.title}
+                <span className="title" title={c.origin ? `Asked from ${c.origin}: ${c.title}` : c.title}>
+                  {c.origin && <span className="origin">{c.origin}</span>}
+                  {c.origin && c.title.startsWith(`${c.origin}:`) ? c.title.slice(c.origin.length + 1).trim() : c.title}
                 </span>
               )}
               <span className="actions">
